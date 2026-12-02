@@ -77,6 +77,7 @@ app.build_configurations.each do |config|
 
   settings['CODE_SIGN_STYLE'] = 'Manual'
   settings['CODE_SIGN_IDENTITY'] = 'Apple Distribution'
+  settings['CODE_SIGN_IDENTITY[sdk=iphoneos*]'] = 'Apple Distribution'
   settings['PROVISIONING_PROFILE_SPECIFIER'] = provisioning_profile
   settings['DEVELOPMENT_TEAM'] = ios_team
 end
