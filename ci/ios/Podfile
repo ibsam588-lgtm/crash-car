@@ -4,6 +4,8 @@ use_frameworks! :linkage => :static
 
 target 'UnityFramework' do
   pod 'InMobiCMP', '2.4.2'
+  pod 'InMobiSDK', '11.5.0'
+  pod 'ChartboostSDK', '9.14.2'
   pod 'IronSourceSDK', '9.8.0.0'
   pod 'IronSourceUnityAdsAdapter', '5.14.0.0'
   pod 'IronSourceVungleAdapter', '5.17.0.0'
