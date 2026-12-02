@@ -4,6 +4,7 @@ using UnityEngine.UI;
 namespace CarCrash
 {
     // Resolution-independent HUD art; no baked gauge or mock telemetry textures.
+    [RequireComponent(typeof(CanvasRenderer))]
     public sealed class RacingHudGraphic : MaskableGraphic
     {
         public enum Shape { Panel, Gauge, Radar, Atmosphere, CityMap, Circle, Icon, CoursePreview }

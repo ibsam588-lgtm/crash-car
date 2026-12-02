@@ -556,8 +556,10 @@ namespace CarCrash
             _nextCourse = IconAction(panel.transform, "Next mission", "Next course", RacingHudGraphic.Symbol.ArrowRight,
                 pad + half + 10, actionY, half, 44, _session.NextCourse);
             var buttonWidth = (w - pad * 2 - (playGames ? 16 : 8)) / (playGames ? 3 : 2);
-            ActionButton(panel.transform, "Mission results garage", "Garage", pad, h - 58, buttonWidth, 42, _session.ReturnToShowroom, PanelColor, White);
-            ActionButton(panel.transform, "Mission results home", "Home", pad + buttonWidth + 8, h - 58, buttonWidth, 42, _session.ReturnHome, PanelColor, White);
+            ActionButton(panel.transform, "Mission results garage", "Garage", pad, h - 58, buttonWidth, 42,
+                () => LeaveCompletedRun(_session.ReturnToShowroom), PanelColor, White);
+            ActionButton(panel.transform, "Mission results home", "Home", pad + buttonWidth + 8, h - 58, buttonWidth, 42,
+                () => LeaveCompletedRun(_session.ReturnHome), PanelColor, White);
             if (playGames)
                 ActionButton(panel.transform, "Mission leaderboard", "Ranks", pad + (buttonWidth + 8) * 2, h - 58, buttonWidth, 42,
                     _session.ShowLeaderboard, PanelColor, White);
@@ -582,6 +584,15 @@ namespace CarCrash
                 SetText(_targetAmounts[i], $"{hits}  ×  {ImpactTargetSpec.Points[i]}  =  {hits * ImpactTargetSpec.Points[i]:N0} pts");
             }
             SetText(_nextCourse.GetComponentInChildren<Text>(), mission.Completed && _session.NextCourseUnlocked ? "Next course" : "Courses");
+        }
+
+        private void LeaveCompletedRun(UnityAction leave)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            if (_session.Phase == CarCrashHudInput.RunPhase.Results && _session.Mission.Completed)
+                iOSAppServices.FinishedRun();
+#endif
+            leave();
         }
 
         private void BuildMissionMap(Transform root)

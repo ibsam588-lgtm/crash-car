@@ -47,7 +47,8 @@ namespace CarCrash
             ActionButton(panel, "Retry race", "Retry", p, h - 109, half, 45, _session.RestartRun, Primary, Ink, 15);
             _trialNext = ActionButton(panel, "Race levels", "Race levels", p + half + 8f, h - 109, half, 45,
                 _session.NextCourse, TileColor, White, 15).GetComponentInChildren<Text>();
-            ActionButton(panel, "Race results home", "Home", p, h - 56, w - 2f * p, 42, _session.ReturnHome, TileColor, White, 15);
+            ActionButton(panel, "Race results home", "Home", p, h - 56, w - 2f * p, 42,
+                () => LeaveCompletedRun(_session.ReturnHome), TileColor, White, 15);
         }
 
         private void RefreshTrialResults()

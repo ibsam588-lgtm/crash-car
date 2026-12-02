@@ -26,8 +26,9 @@ namespace CarCrash
         private void Awake()
         {
             DontDestroyOnLoad(gameObject);
-            MusicEnabled = PlayerPrefs.GetInt(PreferenceKey, 1) == 1;
             EffectsEnabled = PlayerPrefs.GetInt(EffectsPreferenceKey, 1) == 1;
+#if !UNITY_IOS || UNITY_EDITOR
+            MusicEnabled = PlayerPrefs.GetInt(PreferenceKey, 1) == 1;
             _source = gameObject.AddComponent<AudioSource>();
             _source.clip = Resources.Load<AudioClip>("Audio/ArcadeRush");
             _source.playOnAwake = false;
@@ -35,6 +36,7 @@ namespace CarCrash
             _source.loop = true;
             _source.volume = .43f;
             RefreshPlayback();
+#endif
         }
 
         public void SetMusicEnabled(bool enabled)
