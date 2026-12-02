@@ -1,0 +1,128 @@
+name: Crash Car iOS · App Store Connect
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_tag:
+        description: Unpublished native iOS candidate draft tag
+        required: true
+        type: string
+      candidate_sha256:
+        description: SHA-256 of the locally exported Unity candidate
+        required: true
+        type: string
+      version:
+        description: App Store marketing version
+        default: '1.1.0'
+        type: string
+        required: true
+      build_number:
+        description: Unique Apple build number for this version
+        default: '1'
+        type: string
+        required: true
+      enable_ads:
+        description: Enable the iOS LevelPlay interstitial and Choice CMP
+        default: true
+        type: boolean
+      upload:
+        description: Sign and upload the archive to the existing App Store Connect record
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # GitHub requires push access to unpublished draft release assets.
+
+concurrency:
+  group: crash-car-ios-app-store
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: Verify iPhone and iPad archive
+    if: github.repository == 'ibsam588-lgtm/crash-car' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      CRASH_IOS_VERSION: ${{ inputs.version }}
+      CRASH_IOS_BUILD_NUMBER: ${{ inputs.build_number }}
+      CRASH_IOS_ENABLE_ADS: ${{ inputs.enable_ads }}
+      IOS_INMOBI_CMP_PCODE: ${{ vars.IOS_INMOBI_CMP_PCODE }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate requested Apple release
+        env:
+          CRASH_IOS_UPLOAD: ${{ inputs.upload }}
+        run: |
+          [[ "$CRASH_IOS_VERSION" =~ ^[1-9][0-9]{0,3}(\.[0-9]{1,2}){2}$ ]] || { echo "Invalid Apple version"; exit 1; }
+          [[ "$CRASH_IOS_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}(\.[0-9]{1,2}){0,2}$ ]] || { echo "Invalid Apple build number"; exit 1; }
+          if [[ "$CRASH_IOS_UPLOAD" == "true" && "$CRASH_IOS_ENABLE_ADS" != "true" ]]; then
+            echo "App Store uploads require the intended ads configuration."
+            exit 1
+          fi
+          if [[ "$CRASH_IOS_ENABLE_ADS" == "true" && ! "$IOS_INMOBI_CMP_PCODE" =~ ^[A-Za-z0-9_-]{5,64}$ ]]; then
+            echo "Configure the iOS InMobi Choice PCode before building with ads."
+            exit 1
+          fi
+      - name: Verify draft native Unity export and Git source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+        run: |
+          python3 ci/ios/native_export.py fetch --output build/iOS \
+            --tag "$CANDIDATE_TAG" --sha256 "$CANDIDATE_SHA256" \
+            --version "$CRASH_IOS_VERSION" --build-number "$CRASH_IOS_BUILD_NUMBER"
+      - name: Prepare Apple signing for upload
+        if: inputs.upload
+        env:
+          IOS_APPLE_TEAM_ID: ${{ vars.IOS_APPLE_TEAM_ID }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_ASC_API_KEY_BASE64: ${{ secrets.IOS_ASC_API_KEY_BASE64 }}
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+        run: bash ci/ios/signing.sh prepare
+      - name: Install ads and privacy dependencies
+        run: |
+          xcodebuild -version
+          sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)
+          [[ ${sdk_version%%.*} -ge 26 ]] || { echo "Apple requires the iOS 26 SDK or newer"; exit 1; }
+          gem install cocoapods -v 1.16.2 --no-document --user-install
+          export PATH="$(ruby -e 'print Gem.user_dir')/bin:$PATH"
+          ruby ci/ios/prepare_xcode.rb build/iOS/CrashCar
+          cd build/iOS/CrashCar
+          pod _1.16.2_ install --repo-update
+      - name: Archive the native game and verify its Apple manifests
+        env:
+          CRASH_IOS_UPLOAD: ${{ inputs.upload }}
+        run: |
+          options=()
+          verification=()
+          if [[ "$CRASH_IOS_UPLOAD" != "true" ]]; then options+=(CODE_SIGNING_ALLOWED=NO); fi
+          if [[ "$CRASH_IOS_ENABLE_ADS" == "true" ]]; then verification+=(--ads); fi
+          xcodebuild archive -workspace build/iOS/CrashCar/Unity-iPhone.xcworkspace \
+            -scheme Unity-iPhone -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/CrashCar.xcarchive" "${options[@]}"
+          python3 ci/ios/verify_archive.py "$RUNNER_TEMP/CrashCar.xcarchive" "$CRASH_IOS_VERSION" \
+            "$CRASH_IOS_BUILD_NUMBER" "${verification[@]}" | tee "$RUNNER_TEMP/ios-verification.json"
+      - name: Export signed IPA and upload to App Store Connect
+        if: inputs.upload
+        env:
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+        run: bash ci/ios/signing.sh upload
+      - name: Save archive verification receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: crash-car-ios-verification
+          path: ${{ runner.temp }}/ios-verification.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Remove temporary private signing material
+        if: always() && inputs.upload
+        run: bash ci/ios/signing.sh clean

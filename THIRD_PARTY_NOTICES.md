@@ -6,6 +6,8 @@ The current Roadbreaker GT uses **[FREE] BMW M3 E30** by **Martin Trafas** under
 
 The current Apex GT uses **LOTUS ÉLISE** by **Stéphane Agullo** under Creative Commons Attribution 4.0: https://sketchfab.com/3d-models/75e9045ac1af4cdbb69318108c81edfd. The conversion removes the source display ground and mannequin, normalizes scale, preserves separate coachwork/glazing/lamps and wheel roots, reduces repeated wheel tread geometry, and prepares Unity materials.
 
+The iOS release also replaces the Roadbreaker GT's branded trim and reflection textures with neutral textures and hides the original badge geometry.
+
 License for both models: https://creativecommons.org/licenses/by/4.0/. The compressed GLB mirror is https://github.com/pedrosoandre/carros. Source hashes, primary-source license metadata, conversion notes and attribution are recorded in `Assets/CarCrash/Models/RoadCars/sources.json` and `LICENSE.txt`. The former concept/GT assets remain in the project archive; the two artist-built road cars are now used in the playable garage and street traffic.
 
 ## CarConcept 3D Model

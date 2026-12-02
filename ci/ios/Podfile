@@ -1,0 +1,24 @@
+platform :ios, '17.0'
+project 'Unity-iPhone.xcodeproj'
+use_frameworks! :linkage => :static
+
+target 'UnityFramework' do
+  pod 'InMobiCMP', '2.4.2'
+  pod 'IronSourceSDK', '9.8.0.0'
+  pod 'IronSourceUnityAdsAdapter', '5.14.0.0'
+  pod 'IronSourceVungleAdapter', '5.17.0.0'
+  pod 'IronSourceInMobiAdapter', '5.10.0.0'
+  pod 'IronSourceFacebookAdapter', '5.4.0.0'
+  pod 'IronSourceChartboostAdapter', '5.10.0.0'
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      minimum = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']&.to_s
+      if minimum.nil? || (minimum.match?(/\A\d+(?:\.\d+)*\z/) && Gem::Version.new(minimum) < Gem::Version.new('17.0'))
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
+      end
+    end
+  end
+end
