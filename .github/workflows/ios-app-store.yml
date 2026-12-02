@@ -97,6 +97,8 @@ jobs:
           ruby ci/ios/prepare_xcode.rb build/iOS/CrashCar
           cd build/iOS/CrashCar
           pod _1.16.2_ install --repo-update
+          cd "$GITHUB_WORKSPACE"
+          ruby ci/ios/vendor_privacy.rb build/iOS/CrashCar
       - name: Archive the native game and verify its Apple manifests
         env:
           CRASH_IOS_UPLOAD: ${{ inputs.upload }}
