@@ -38,6 +38,7 @@ framework = project.targets.find { |target| target.name == 'UnityFramework' }
 abort 'Missing the expected Unity iOS targets' unless app && framework
 ios_team = ENV.fetch('IOS_APPLE_TEAM_ID', '')
 provisioning_profile = ENV.fetch('CRASH_IOS_PROFILE_NAME', '')
+signing_keychain = ENV.fetch('CRASH_IOS_KEYCHAIN_PATH', '')
 if !provisioning_profile.empty? && !ios_team.match?(/\A[A-Z0-9]{10}\z/)
   abort 'Apple signing requires the team ID'
 end
@@ -80,6 +81,9 @@ app.build_configurations.each do |config|
   settings['CODE_SIGN_IDENTITY[sdk=iphoneos*]'] = 'Apple Distribution'
   settings['PROVISIONING_PROFILE_SPECIFIER'] = provisioning_profile
   settings['DEVELOPMENT_TEAM'] = ios_team
+  abort 'The verified distribution keychain is missing' unless File.file?(signing_keychain)
+  flags = settings.fetch('OTHER_CODE_SIGN_FLAGS', '$(inherited)')
+  settings['OTHER_CODE_SIGN_FLAGS'] = [*flags, '--keychain', signing_keychain]
 end
 framework.build_configurations.each do |config|
   config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'

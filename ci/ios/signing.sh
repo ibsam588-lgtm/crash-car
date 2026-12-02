@@ -65,7 +65,25 @@ PY
     security import "$signing_dir/distribution.p12" -k "$keychain" -P "$IOS_DISTRIBUTION_CERT_PASSWORD" -T /usr/bin/codesign
     security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" >/dev/null
     security list-keychains -d user -s "$keychain"
-    security find-identity -v -p codesigning "$keychain" | grep -q 'Apple Distribution'
+    signer=$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Distribution/ && !found {print $2; found = 1}')
+    [[ "$signer" =~ ^[[:xdigit:]]{40}$ ]] || { echo 'No Apple Distribution identity in the temporary keychain'; exit 1; }
+    cp /usr/bin/true "$signing_dir/signing-probe"
+    python3 - "$signer" "$keychain" "$signing_dir/signing-probe" <<'PY'
+import subprocess
+import sys
+
+identity, keychain, probe = sys.argv[1:]
+try:
+    subprocess.run(("/usr/bin/codesign", "--force", "--sign", identity, "--keychain", keychain,
+                    "--identifier", "com.corsairlabs.crashCarElysian.signing-probe", probe),
+                   check=True, timeout=30)
+    subprocess.run(("/usr/bin/codesign", "--verify", "--strict", probe), check=True, timeout=30)
+except subprocess.TimeoutExpired:
+    raise SystemExit("The temporary Apple Distribution keychain requires an interactive signing prompt.") from None
+print("Verified noninteractive Apple Distribution signing.")
+PY
+    rm -f -- "$signing_dir/signing-probe"
+    printf 'CRASH_IOS_KEYCHAIN_PATH=%s\n' "$keychain" >> "$GITHUB_ENV"
     printf 'CRASH_IOS_PROFILE_NAME=%s\n' "$(cat "$signing_dir/profile-name")" >> "$GITHUB_ENV"
     printf 'IOS_APPLE_TEAM_ID=%s\n' "$IOS_APPLE_TEAM_ID" >> "$GITHUB_ENV"
     ;;
