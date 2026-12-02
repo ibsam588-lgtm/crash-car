@@ -60,6 +60,7 @@ PY
     cp "$signing_dir/distribution.mobileprovision" "$profile_dir/$profile_uuid.mobileprovision"
     keychain_password=$(openssl rand -hex 32)
     security create-keychain -p "$keychain_password" "$keychain"
+    security set-keychain-settings -lut 21600 "$keychain"
     security unlock-keychain -p "$keychain_password" "$keychain"
     security import "$signing_dir/distribution.p12" -k "$keychain" -P "$IOS_DISTRIBUTION_CERT_PASSWORD" -T /usr/bin/codesign
     security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" >/dev/null
