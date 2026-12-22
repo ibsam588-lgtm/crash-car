@@ -74,6 +74,7 @@ namespace CarCrash
                 orbitX,orbitY,arrow,arrow,()=>_session.CameraRig.RotateShowcase(-35f));
             IconAction(_garageCustomizationView.transform,"Inspect car right","",RacingHudGraphic.Symbol.ArrowRight,
                 orbitX + arrow + gap,orbitY,arrow,arrow,()=>_session.CameraRig.RotateShowcase(35f));
+            BuildGarageWorkshop(showroom, x, width);
             ShowCustomization(CustomizationVisible);
         }
 
@@ -81,8 +82,10 @@ namespace CarCrash
         {
             CustomizationVisible = open && _session.Garage?.Current != null;
             if (_garageStockView != null) _garageStockView.SetActive(!CustomizationVisible);
-            if (_garageCustomizationView != null) _garageCustomizationView.SetActive(CustomizationVisible);
+            if (_garageCustomizationView != null) _garageCustomizationView.SetActive(CustomizationVisible && _garagePage == GaragePage.Style);
+            if (_workshopView != null) _workshopView.SetActive(CustomizationVisible && _garagePage != GaragePage.Style);
             if (CustomizationVisible) RefreshCustomization();
+            else _garagePage = GaragePage.Style;
         }
 
         private void StepUpgrade(int row, int delta)
@@ -98,6 +101,11 @@ namespace CarCrash
             var garage = _session.Garage;
             if (!CustomizationVisible || _garageCustomizationView == null || garage?.Current == null) return;
             var vehicle = garage.Current;
+            if (_garagePage != GaragePage.Style)
+            {
+                RefreshWorkshop(vehicle);
+                return;
+            }
             SetText(_customizationVehicle, GarageName(vehicle.displayName));
             for (var i = 0; i < _upgradeTabs.Length; i++)
                 TintGarageTab(_upgradeTabs[i].GetComponent<Button>(), i == _upgradeTab, CoastalHudTheme.Seafoam);

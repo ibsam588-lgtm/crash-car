@@ -111,6 +111,16 @@ namespace CarCrash
             BankHit(points);
         }
 
+        public void RegisterStunt(int points, string label)
+        {
+            if (!AwardCityPropPoints || SimulationPaused || points <= 0) return;
+            LastChainDepth = 0;
+            LastMultiplier = 1f;
+            LastImpactLabel = label;
+            Score += LastImpactScore = points;
+            LastImpactRealtime = Time.realtimeSinceStartup;
+        }
+
         private void BankHit(int points)
         {
             LastImpactScore = AwardCityPropPoints ? Streak.AddHit(Time.time, points) : points;

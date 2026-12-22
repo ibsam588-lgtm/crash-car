@@ -16,7 +16,7 @@ namespace CarCrash
             var best = _session.TrialBest;
             SetText(_courseName, course.Name);
             SetText(_courseIndex, daily ? "Daily" : $"{_session.TrialIndex + 1} / {TimeTrialCareer.Levels.Length}");
-            SetText(_courseBrief, daily ? "One time trial each day. Today's best is saved separately." : course.Brief);
+            SetText(_courseBrief, daily ? "One time trial each day. Today's best is saved separately." : "Race three rivals through every gate. Fastest finish wins.");
             SetText(_courseMedals, $"Gold {course.Gold}s  /  Silver {course.Silver}s  /  Bronze {course.Bronze}s");
             SetText(_dailyTrialButton.GetComponentInChildren<Text>(), daily ? "Levels" : "Daily trial");
             var car = _session.Garage?.Current;
@@ -51,6 +51,11 @@ namespace CarCrash
                 () => LeaveCompletedRun(_session.ReturnHome), TileColor, White, 15);
         }
 
+        public void RefreshDuelResult()
+        {
+            if (_timeTrialResults.activeSelf) SetText(_trialResultBest,_session.DuelStatus);
+        }
+
         private void RefreshTrialResults()
         {
             var mission = _session.Mission;
@@ -62,6 +67,19 @@ namespace CarCrash
             SetText(_trialResultTime, TimeTrialCareer.Format(_session.ElapsedSeconds));
             SetText(_trialResultBest, _session.TrialBest > 0f ? "Best " + TimeTrialCareer.Format(_session.TrialBest) : "Finish to set a time");
             SetText(_trialResultCheckpoints, $"{mission.PassedCheckpoints}/{mission.CheckpointCount} checkpoints cleared");
+            if (_session.IsDuel)
+            {
+                RefreshDuelResult();
+                _trialNext.transform.parent.gameObject.SetActive(false);
+                var retry=_trialResultTime.transform.parent.Find("Retry race");
+                retry.gameObject.SetActive(false);
+            }
+            else if (!_session.DailyTrial && mission.Completed)
+                SetText(_trialResultCheckpoints,_session.Competition.FinishOrder);
+            FitLine(_trialResultCheckpoints,11);
+            FitLine(_trialResultBest,11);
+            SetText(_trialResultMedal,_trialResultMedal.text+"   /   "+_session.Earnings);
+            FitLine(_trialResultMedal,11);
             SetText(_trialNext, mission.Completed && _session.NextCourseUnlocked ? "Next level" : "Race levels");
         }
     }

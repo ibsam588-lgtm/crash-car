@@ -24,6 +24,8 @@ Shader "CarCrash/CitySurface"
         #include "UnityStandardUtils.cginc"
         sampler2D _MainTex, _BumpMap, _MetallicGlossMap, _OcclusionMap;
         fixed4 _Color;
+        float4 _ElysianRain; // wetness, shower strength, car forward XZ
+        float4 _ElysianRearLights; // rear centre XZ, lamp offset, intensity
         half _BumpScale, _GlossMapScale, _WorldScale, _Weathering, _OcclusionStrength, _VertexTint;
         struct Input { float3 worldPos; float3 worldNormal; fixed4 color : COLOR; INTERNAL_DATA };
         void surf(Input IN, inout SurfaceOutputStandard o)
@@ -49,6 +51,41 @@ Shader "CarCrash/CitySurface"
             half4 mask=tex2D(_MetallicGlossMap,uv);
             o.Metallic=mask.r;
             o.Smoothness=saturate(mask.a*_GlossMapScale*(1-variation*.18));
+            // Only the upward road, patch and paving finishes take a water film.
+            // The existing street cubemap provides the skyline in Standard's
+            // specular pass, without a second full-scene render on the phone.
+            if (_ElysianRain.x > .001 && _GlossMapScale >= .29 && baseNormal.y > .98 && IN.worldPos.y < .24)
+            {
+                half pool = smoothstep(-.35, .38, variation + (mask.a - .5) * .48 + detail.y * .25);
+                half water = _ElysianRain.x * lerp(.32, .94, pool);
+                o.Albedo *= lerp(1, .65, water);
+                o.Smoothness = lerp(o.Smoothness, .84, water);
+                o.Metallic = lerp(o.Metallic, .09, water);
+                o.Normal = normalize(lerp(o.Normal, half3(0,0,1), water * .79));
+
+                // Short, expanding rings break up the reflection near the viewer.
+                float2 tile = IN.worldPos.xz * 1.45;
+                float2 delta = frac(tile) - .5;
+                float seed = frac(dot(floor(tile), float2(.7381, .3183)));
+                delta += (frac(seed * float2(16.27, 47.43)) - .5) * .36;
+                float age = frac(_Time.y * 2.4 + seed);
+                half ring = saturate(1 - abs(length(delta) - age * .31) * 29);
+                half strength = ring * (1 - age) * _ElysianRain.y * pool;
+                o.Normal.xy += delta * strength * 1.4;
+
+                // The baked street probe cannot contain the moving player's brake
+                // lights. Stretch their twin highlights toward the viewer instead.
+                float2 fromRear = IN.worldPos.xz - _ElysianRearLights.xy;
+                float2 heading = _ElysianRain.zw;
+                float trail = -dot(fromRear, heading);
+                if (trail > 0 && trail < 5 && dot(_WorldSpaceCameraPos.xz - IN.worldPos.xz, heading) < 0)
+                {
+                    float side = dot(fromRear, float2(heading.y, -heading.x));
+                    half beam = abs(abs(side + detail.x * .22) - _ElysianRearLights.z);
+                    half smear = saturate(1 - beam / (.17 + trail * .135)) * (1 - trail * .2);
+                    o.Emission = half3(.9,.048,.012) * (smear * smear * water * _ElysianRearLights.w);
+                }
+            }
             o.Occlusion=lerp(1,tex2D(_OcclusionMap,uv).g,_OcclusionStrength);
             o.Alpha=1;
         }

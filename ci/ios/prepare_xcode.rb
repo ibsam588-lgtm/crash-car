@@ -96,6 +96,7 @@ plist = Xcodeproj::Plist.read_from_path(plist_path)
 abort 'Unexpected runtime location permissions in the Unity export' if plist.keys.any? { |key| key.start_with?('NSLocation') }
 plist['CFBundleDisplayName'] = 'Crash Car: Elysian'
 plist['ITSAppUsesNonExemptEncryption'] = false
+plist['NSLocalNetworkUsageDescription'] = 'Race a friend on the same Wi-Fi network when you host or join a two-player race.'
 plist['CrashCarAdsEnabled'] = ads_enabled
 plist['CrashCarAdSupportEmail'] = SUPPORT_EMAIL
 plist['LevelPlayAppKey'] = LEVELPLAY_KEY

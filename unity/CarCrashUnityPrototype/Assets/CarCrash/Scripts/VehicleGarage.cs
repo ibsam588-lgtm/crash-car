@@ -95,6 +95,39 @@ namespace CarCrash
                 vehicles[^1] = police;
             }
             vehicles = PremiumVehicleFleet.Append(vehicles);
+            foreach (var vehicle in vehicles) GarageEconomy.Restore(vehicle);
+        }
+
+        public bool TryPurchaseCurrent() => GarageEconomy.TryPurchase(Current);
+
+        public bool TryTune(GaragePart part)
+        {
+            if (!GarageEconomy.TryTune(Current, part)) return false;
+            ApplyPerformance(GetComponent<ArcadeVehicleController>(), Current);
+            return true;
+        }
+
+        private static void ApplyPerformance(ArcadeVehicleController controller, GarageVehicle ride)
+        {
+            controller.maxSpeedKmh = ride.topSpeed;
+            controller.arcadeDriveAcceleration = ride.acceleration;
+            controller.maxSteerAngle = ride.steering;
+            // The secondary collision cap must also accommodate the car's boosted speed.
+            controller.collisionVelocityCapKmh = Mathf.Max(235f, ride.topSpeed * 1.10f);
+        }
+
+        public bool SetDriverLook(int outfit, int character)
+        {
+            if (Current == null || !VehicleCabinOccupant.SaveLook(outfit, character)) return false;
+            InstallDriver(Current, true);
+            return true;
+        }
+
+        private void InstallDriver(GarageVehicle spec, bool refresh = false)
+        {
+            VehicleCabinOccupant.InstallPlayer(transform, spec.id, refresh);
+            if (spec.premium && transform.Find("Cabin driver") is { } driver)
+                driver.localPosition = spec.driverHead;
         }
 
         public bool TryGetHeadlightLenses(out Vector3 left, out Vector3 right)
@@ -184,6 +217,7 @@ namespace CarCrash
             controller.frontLeftVisual = visuals[0]; controller.frontRightVisual = visuals[1];
             controller.rearLeftVisual = visuals[2]; controller.rearRightVisual = visuals[3];
             controller.ConfigureVehicle(spec);
+            ApplyPerformance(controller, spec);
             var details = visualRoot.gameObject.AddComponent<VehicleDetailKit>();
             details.Fit(transform, spec);
             var shell = GetComponent<CrashCarShellAnimator>();
@@ -204,9 +238,7 @@ namespace CarCrash
             _upgradeVisuals = visualRoot.gameObject.AddComponent<GarageUpgradeVisuals>();
             _upgradeVisuals.Bind(transform, spec, visuals);
             LoadUpgrades(spec.id);
-            VehicleCabinOccupant.InstallPlayer(transform, spec.id);
-            if (spec.premium && transform.Find("Cabin driver") is { } driver)
-                driver.localPosition = spec.driverHead;
+            InstallDriver(spec);
             controller.ResetForRelaunch(0f);
         }
 

@@ -202,7 +202,7 @@ namespace CarCrash
                 torque *= boostMultiplier;
             }
 
-            if (arcadeDriveAcceleration > 0f && Mathf.Abs(throttle) > 0.01f)
+            if (!StuntFlight && arcadeDriveAcceleration > 0f && Mathf.Abs(throttle) > 0.01f)
             {
                 var boostForce = _boostTimer > 0f && throttle > 0f ? 1.18f : throttle < 0f ? 0.65f : 1f;
                 _body.AddForce(transform.forward * (throttle * arcadeDriveAcceleration * torqueFalloff * boostForce), ForceMode.Acceleration);
@@ -211,7 +211,7 @@ namespace CarCrash
             var steeringTravel = Mathf.SmoothStep(1.32f, 0.62f, Mathf.InverseLerp(20f, 125f, SpeedKmh));
             var steerAngle = steer * maxSteerAngle * steeringTravel;
             frontLeftCollider.steerAngle = frontRightCollider.steerAngle = steerAngle;
-            if (brake < 0.05f && handbrake < 0.05f)
+            if (!StuntFlight && brake < 0.05f && handbrake < 0.05f)
                 AssistLowSpeedTurn(steerAngle);
 
             frontLeftCollider.motorTorque = frontRightCollider.motorTorque = allWheelDrive ? torque*.5f : 0f;
@@ -223,7 +223,7 @@ namespace CarCrash
             rearLeftCollider.brakeTorque = wheelBrake;
             rearRightCollider.brakeTorque = wheelBrake;
 
-            _body.AddForce(-transform.up * downforce * _body.linearVelocity.magnitude, ForceMode.Force);
+            if (!StuntFlight) _body.AddForce(-transform.up * downforce * _body.linearVelocity.magnitude, ForceMode.Force);
             ApplyStability(speedLimit);
             ClampVelocity(collisionVelocityCapKmh);
         }
@@ -296,8 +296,10 @@ namespace CarCrash
             _body.AddTorque(transform.up * (correction * assistance), ForceMode.Acceleration);
         }
 
+        public bool StuntFlight { get; set; }
         private void ApplyStability(float speedLimit)
         {
+            if (StuntFlight) return;
             var localVelocity = transform.InverseTransformDirection(_body.linearVelocity);
             localVelocity.x = Mathf.MoveTowards(localVelocity.x, 0f, lateralDamping * Time.fixedDeltaTime * Mathf.Max(1f, SpeedKmh / 35f));
             _body.linearVelocity = transform.TransformDirection(localVelocity);

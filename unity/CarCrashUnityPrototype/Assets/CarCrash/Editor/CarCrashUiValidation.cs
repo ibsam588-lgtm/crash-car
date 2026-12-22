@@ -110,8 +110,11 @@ namespace CarCrashEditor
                         CityLightingRig.SetNightEnabled(false);
                         Check(_session.Phase == CarCrashHudInput.RunPhase.Home && Time.timeScale == 0f && _session.CameraRig.Showcasing,
                             "The game opens at a real home screen with the city safely paused");
+                        Check(GameObject.Find("Career") != null && GameObject.Find("Daily rewards") != null &&
+                            GameObject.Find("Wi-Fi race") != null, "Home offers Career, Daily rewards and Multiplayer");
+                        GameObject.Find("Quick play").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(GameObject.Find("Free Drive") != null && GameObject.Find("Impact Run") != null && GameObject.Find("Open garage") != null,
-                            "Home offers Free Drive, Impact Run, and the garage");
+                            "Quick play offers Free Drive and Impact Run alongside garage access on Home");
                         var homeLogo = GameObject.Find("Coastal Circuit home logo")?.GetComponent<UnityEngine.UI.RawImage>();
                         Check(homeLogo != null && homeLogo.texture != null && homeLogo.texture.name == "CoastalCircuit" &&
                             homeLogo.uvRect.width > .8f && !homeLogo.raycastTarget,
@@ -120,12 +123,17 @@ namespace CarCrashEditor
                         Check(_session.DailyTrial && _session.Phase == CarCrashHudInput.RunPhase.Briefing &&
                             _session.CourseUnlocked, "The home shortcut opens the daily race even when that level is locked");
                         _session.ReturnHome();
-                        var cycle = GameObject.Find("Cycle lighting").GetComponent<UnityEngine.UI.Button>();
-                        cycle.onClick.Invoke();
+                        GameObject.Find("Home settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        var weather = GameObject.Find("Weather").GetComponent<UnityEngine.UI.Button>();
+                        var originalRain = CoastalDrive.RainEnabled;
+                        weather.onClick.Invoke();
+                        Check(originalRain != CoastalDrive.RainEnabled, "Rain can be toggled from settings");
+                        weather.onClick.Invoke();
+                        GameObject.Find("Sunset setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Sunset, "Home can preview sunset");
-                        cycle.onClick.Invoke();
-                        cycle.onClick.Invoke();
-                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Day, "Home can cycle back to daylight");
+                        GameObject.Find("Day setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Day, "Home can restore daylight");
+                        GameObject.Find("Close settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         _soundtrack = _session.Soundtrack;
                         var source = _soundtrack.GetComponent<AudioSource>();
                         Check(source.clip != null && source.clip.name == "ArcadeRush" && source.clip.length > 27f &&

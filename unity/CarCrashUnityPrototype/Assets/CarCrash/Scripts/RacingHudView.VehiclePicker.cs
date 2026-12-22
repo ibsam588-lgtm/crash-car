@@ -6,15 +6,15 @@ namespace CarCrash
 {
     public sealed partial class RacingHudView
     {
-        private const float GarageDeckHeight = 430f;
-        private const float GarageCardWidth = 118f;
-        private const float GarageCardStep = GarageCardWidth + 8f;
-        private static readonly Color GarageDeck = new Color32(8, 25, 33, 251);
-        private static readonly Color GarageTile = new Color32(18, 44, 51, 255);
-        private static readonly Color GarageSlate = new Color32(14, 32, 42, 255);
+        private const float GarageDeckHeight = 380f;
+        private float GarageCardWidth;
+        private float GarageCardStep => GarageCardWidth + 8f;
+        private static readonly Color GarageDeck = new Color32(10, 19, 33, 251);
+        private static readonly Color GarageTile = new Color32(30, 46, 66, 255);
+        private static readonly Color GarageSlate = new Color32(17, 28, 46, 255);
         private static readonly Color PremiumAccent = CoastalHudTheme.Amber;
-        private static readonly Color[] GaugeColors = { CoastalHudTheme.Seafoam, CoastalHudTheme.Coral,
-            new Color32(149, 197, 255, 255), PremiumAccent };
+        // Retain a raycast surface even on renderers that cull fully transparent meshes.
+        private static readonly Color ToolSurface = new Color32(255, 255, 255, 2);
 
         private sealed class VehicleTile
         {
@@ -34,10 +34,11 @@ namespace CarCrash
         private readonly int[] _lastShelfRide = { -1, -1 };
         private readonly Text[] _garageStatAmounts = new Text[4];
         private readonly GarageStatMeter[] _garageMeters = new GarageStatMeter[4];
-        private Text _garageClass, _garageStatus, _garageShelfTitle, _comparisonLabel;
+        private Text _garageClass, _garageStatus, _comparisonLabel, _garageBalance, _tuneAction;
         private GarageVehicle _compareAgainst;
         private Button _customizeRide;
-        private Button _fleetTab, _premiumTab, _shelfPrevious, _shelfNext;
+        private Button _fleetTab, _premiumTab, _paintTab;
+        private GameObject _garagePalette;
         private int _shownShelf = -1;
         private float _nextRentalRefresh;
 
@@ -52,97 +53,103 @@ namespace CarCrash
             var backWidth = _portrait ? 104f : 94f;
             _garageBack = IconAction(root, "Garage to home", "Home", RacingHudGraphic.Symbol.ArrowLeft,
                 _width - pad - backWidth, 18f, backWidth, 42f, _session.ReturnFromGarage).GetComponentInChildren<Text>();
-            var titleX = headerX + logoWidth + 12f;
+            var titleX = headerX + logoWidth + 10f;
             var availableTitleWidth = _width - pad - backWidth - titleX - 8f;
-            if (availableTitleWidth < 110f)
-            {
-                titleX = headerX;
-                availableTitleWidth = _width - pad - titleX;
-            }
-            Label(root, "Garage", titleX, titleX == headerX ? 64f : 22f, availableTitleWidth, 36f, _compactWide ? 25 : 29, White);
-            var orbitY = _portrait ? deckTop - 48f : _height - 66f;
-            var orbitX = _width - pad - 90f;
-            IconAction(root, "Orbit left", "", RacingHudGraphic.Symbol.ArrowLeft, orbitX, orbitY, 42f, 42f,
-                () => _session.CameraRig.RotateShowcase(-32f));
-            IconAction(root, "Orbit right", "", RacingHudGraphic.Symbol.ArrowRight, orbitX + 46f, orbitY, 42f, 42f,
-                () => _session.CameraRig.RotateShowcase(32f));
-            var hintX = _portrait ? pad + 8f : headerX;
-            var pinWidth = Mathf.Min(205f, orbitX - hintX - 8f);
-            var compare = ActionButton(root, "Compare car", "", hintX, orbitY, pinWidth, 42f,
-                ToggleComparison, GarageTile, White, 15);
-            _comparisonLabel = FitLine(Label(compare.transform, "", 6, 0, pinWidth - 12, 42, 15,
-                Accent, TextAnchor.MiddleCenter), 11);
-            if (orbitX - hintX - pinWidth > 145f)
-                Label(root, "Drag to rotate", hintX + pinWidth + 15, orbitY + 10, 121, 22, 13, Muted);
+            var balanceWidth = Mathf.Min(155, availableTitleWidth);
+            if (availableTitleWidth - balanceWidth > 130f)
+                Label(root, "Garage", titleX, 22f, availableTitleWidth - balanceWidth, 36f, 29, White);
+            _garageBalance = WalletChip(root, _width - pad - backWidth - balanceWidth - 8, 18, balanceWidth);
 
             var deck = Shape(root, "Garage collection panel", pad, deckTop, deckWidth, GarageDeckHeight,
                 RacingHudGraphic.Shape.Panel, GarageDeck);
             deck.cornerRadius = 21f;
-            deck.borderColor = new Color32(136, 216, 209, 74);
+            deck.borderColor = new Color32(172, 199, 233, 76);
             deck.raycastTarget = true;
 
-            const float inset = 13f, gap = 8f;
+            const float inset = 15f;
             var contentWidth = deckWidth - 2f * inset;
-            var tabWidth = (contentWidth - gap) * .5f;
-            _fleetTab = ActionButton(deck.transform, "Garage fleet tab", "Fleet", inset, 11f, tabWidth, 40f,
-                () => SelectGarageShelf(0), GarageTile, White);
-            _premiumTab = ActionButton(deck.transform, "Garage premium tab", "Premium", inset + tabWidth + gap, 11f, tabWidth, 40f,
-                () => SelectGarageShelf(1), GarageTile, White);
+            _vehicleName = FitLine(Label(deck.transform, "", inset, 10f, contentWidth - 95f, 36f, 29, Frost), 16);
+            _garageStatus = FitLine(Label(deck.transform, "", deckWidth - inset - 95, 15f, 95, 25f, 14,
+                PremiumAccent, TextAnchor.MiddleRight), 11);
+            _garageClass = FitLine(Label(deck.transform, "", inset, 44f, contentWidth, 22f, 13, Mist), 11);
+            _garageClass.font = _mediumFont;
+            BuildGarageGauges(deck.transform, inset, 77f, contentWidth);
+            Rule(deck.transform, inset, 143, contentWidth);
 
-            _vehicleName = Label(deck.transform, "", inset, 57f, contentWidth, 35f, _compactWide ? 25 : 30, White);
-            _garageClass = Label(deck.transform, "", inset, 94f, contentWidth - 106f, 21f, 13, Muted);
-            _garageClass.resizeTextForBestFit = true;
-            _garageClass.resizeTextMinSize = PixelFont(10, 10f);
-            _garageClass.resizeTextMaxSize = _garageClass.fontSize;
-            _garageClass.verticalOverflow = VerticalWrapMode.Truncate;
-            _garageStatus = Label(deck.transform, "", deckWidth - inset - 102f, 94f, 102f, 21f, 13, PremiumAccent,
-                TextAnchor.MiddleRight);
-            BuildGarageGauges(deck.transform, inset, 116f, contentWidth);
-            BuildGarageShelves(deck.transform, inset, 226f, contentWidth);
-            BuildGaragePaint(deck.transform, inset, 326f, contentWidth);
+            var tabWidth = Mathf.Min(Mathf.Max(113f,Units(80)), contentWidth * .32f);
+            _fleetTab = ActionButton(deck.transform, "Garage fleet tab", "Fleet", inset, 151f, tabWidth, 40f,
+                () => SelectGarageShelf(0), Color.clear, White);
+            _premiumTab = ActionButton(deck.transform, "Garage premium tab", "Premium", inset + tabWidth, 151f, tabWidth, 40f,
+                () => SelectGarageShelf(1), Color.clear, White);
+            var pinWidth = Mathf.Min(170f, contentWidth - tabWidth * 2f);
+            var compare = ActionButton(deck.transform, "Compare car", "", deckWidth - inset - pinWidth, 151, pinWidth, 40,
+                ToggleComparison, ToolSurface, White);
+            ((RacingHudGraphic)compare.targetGraphic).strokeWidth = 0;
+            _comparisonLabel = FitLine(Label(compare.transform, "", 5, 0, pinWidth - 10, 40, 14,
+                Accent, TextAnchor.MiddleCenter), 11);
+            BuildGarageShelves(deck.transform, inset, 198f, contentWidth);
 
-            var actionWidth = (contentWidth - gap) * .5f;
-            _customizeRide = ActionButton(deck.transform, "Customize ride", "Customize", inset, 374f, actionWidth, 43f,
-                () => ShowCustomization(true), GarageTile, White, 15);
-            _garageDrive = ActionButton(deck.transform, "Start engine", "Drive", inset + actionWidth + gap, 374f, actionWidth, 43f,
-                _session.ConfirmGarage, Primary, Ink, 15).GetComponentInChildren<Text>();
+            // Paint shares the shelf area. Keep the model visible while previewing shades.
+            _garagePalette = Rect(deck.transform, "Paint palette", inset, 198, contentWidth, 67).gameObject;
+            BuildGaragePaint(_garagePalette.transform, 0, 14f, contentWidth);
+            _garagePalette.SetActive(false);
+            var tools = Shape(deck.transform, "Vehicle tools", inset, 274, contentWidth, 42,
+                RacingHudGraphic.Shape.Panel, GarageSlate);
+            tools.strokeWidth = 0;
+            var actionWidth = contentWidth / 4;
+            _paintTab = ActionButton(tools.transform, "Paint colors", "Paint", 0, 0, actionWidth, 42,
+                () => ShowGaragePalette(!_garagePalette.activeSelf), ToolSurface, Frost);
+            _customizeRide = ActionButton(tools.transform, "Customize ride", "Style", actionWidth, 0, actionWidth, 42,
+                () => OpenGaragePage(GaragePage.Style), ToolSurface, Frost);
+            ActionButton(tools.transform, "Driver style", "Driver", 2 * actionWidth, 0, actionWidth, 42,
+                () => OpenGaragePage(GaragePage.Driver), ToolSurface, Frost);
+            _tuneAction = ActionButton(tools.transform, "Performance shop", "Tune", 3 * actionWidth, 0, actionWidth, 42,
+                () => OpenGaragePage(GaragePage.Tune), ToolSurface, Accent).GetComponentInChildren<Text>();
+            foreach (var tool in tools.GetComponentsInChildren<Button>(true))
+                ((RacingHudGraphic)tool.targetGraphic).strokeWidth = 0;
+            for (var i = 1; i < 4; i++) Solid(tools.transform, "Tool divider", actionWidth * i, 12, 1, 18, BorderColor);
+
+            _garageDrive = ActionButton(deck.transform, "Start engine", "Drive", inset, 324f, contentWidth, 42f,
+                _session.ConfirmGarage, Primary, Ink, 18).GetComponentInChildren<Text>();
+        }
+
+        private void ShowGaragePalette(bool visible)
+        {
+            _garagePalette.SetActive(visible);
+            _garageShelves[0].Scroll.gameObject.SetActive(!visible && _shownShelf == 0);
+            _garageShelves[1].Scroll.gameObject.SetActive(!visible && _shownShelf == 1);
+            _paintTab.targetGraphic.color = visible ? SelectedColor : ToolSurface;
+            SetText(_paintTab.GetComponentInChildren<Text>(true), visible ? "Done" : "Paint");
         }
 
         private void BuildGarageGauges(Transform root, float x, float y, float width)
         {
-            const float gap = 7f, height = 49f;
-            var cardWidth = (width - gap) * .5f;
+            const float gap = 12f;
+            var cardWidth = (width - 3 * gap) / 4;
             var labels = new[] { "Speed", "Acceleration", "Steering", "Armor" };
+            var captions = new[] { "km/h", "Accel.", "Steering", "Armor" };
             for (var i = 0; i < labels.Length; i++)
             {
-                var card = Shape(root, labels[i] + " gauge", x + i % 2 * (cardWidth + gap), y + i / 2 * (height + gap),
-                    cardWidth, height, RacingHudGraphic.Shape.Panel, GarageSlate);
-                card.cornerRadius = 9f;
-                card.borderColor = new Color32(143, 190, 192, 45);
-                FitLine(Label(card.transform, labels[i], 9f, 4f, cardWidth * (i == 1 ? .62f : .46f) - 9f, 23f, 13, Muted), 10);
-                _garageStatAmounts[i] = FitLine(Label(card.transform, "", cardWidth * (i == 1 ? .62f : .46f), 4f,
-                    cardWidth * (i == 1 ? .38f : .54f) - 9f, 23f, 14, GaugeColors[i], TextAnchor.MiddleRight), 10);
-                _garageStatAmounts[i].font = _mediumFont;
-                var meter = Rect(card.transform, labels[i] + " meter", 9f, 33f, cardWidth - 18f, 8f);
+                var card = Rect(root, labels[i] + " gauge", x + i * (cardWidth + gap), y, cardWidth, 58);
+                _garageStatAmounts[i] = FitLine(Label(card, "", 0, 0, cardWidth, 25, 20, Frost), 14);
+                FitLine(Label(card, captions[i], 0, 24, cardWidth, 20, 13, Mist), 10).font = _mediumFont;
+                var meter = Rect(card, labels[i] + " meter", 0, 48, cardWidth, 5f);
                 meter.gameObject.AddComponent<CanvasRenderer>();
                 _garageMeters[i] = meter.gameObject.AddComponent<GarageStatMeter>();
-                _garageMeters[i].color = GaugeColors[i];
+                _garageMeters[i].color = Accent;
                 _garageMeters[i].raycastTarget = false;
             }
         }
 
         private void BuildGarageShelves(Transform root, float x, float y, float width)
         {
-            _garageShelfTitle = FitLine(Label(root, "", x, y + 3f, width - 95f, 24f, 14, White), 10);
-            _garageShelfTitle.font = _mediumFont;
-            _shelfPrevious = IconAction(root, "Previous vehicles", "", RacingHudGraphic.Symbol.ArrowLeft,
-                x + width - 84f, y - 7f, 40f, 32f, () => ScrollGarageShelf(-1));
-            _shelfNext = IconAction(root, "More vehicles", "", RacingHudGraphic.Symbol.ArrowRight,
-                x + width - 40f, y - 7f, 40f, 32f, () => ScrollGarageShelf(1));
+            // Reveal a slice of the next thumbnail to signal horizontal scrolling.
+            var columns = Mathf.Clamp(Mathf.FloorToInt((width + 8f) / 106f), 2, 7);
+            GarageCardWidth = Mathf.Max(98, (width + 8f) / (columns + .22f) - 8f);
             var rides = _session.Garage?.vehicles;
             for (var shelfIndex = 0; shelfIndex < _garageShelves.Length; shelfIndex++)
             {
-                var lane = Rect(root, shelfIndex == 0 ? "Fleet collection" : "Premium collection", x, y + 32f, width, 67f);
+                var lane = Rect(root, shelfIndex == 0 ? "Fleet collection" : "Premium collection", x, y, width, 67f);
                 var viewport = Rect(lane, "Vehicle shelf viewport", 0, 0, width, 67f);
                 viewport.gameObject.AddComponent<RectMask2D>();
                 var inputSurface = viewport.gameObject.AddComponent<Image>();
@@ -189,14 +196,15 @@ namespace CarCrash
 
         private void BuildGaragePaint(Transform root, float x, float y, float width)
         {
-            _paintLabel = Label(root, "", x, y, width - 132f, 22f, 12, Muted);
-            var chipWidth = Mathf.Min(25f, (width - 36f) / _swatches.Length);
-            var spacing = chipWidth + 7f;
+            var spacing = Mathf.Min(43f, (width - 108f) / _swatches.Length);
+            var chipWidth = spacing - 5;
+            var paintX = x + _swatches.Length * spacing + 4;
+            _paintLabel = FitLine(Label(root, "", paintX, y - 2, x + width - paintX, 21f, 13, White), 10);
             for (var i = 0; i < _swatches.Length; i++)
             {
                 var paint = i;
                 var button = ActionButton(root, "Paint " + CarCrashHudInput.PaintNames[i], "",
-                    x + i * spacing, y + 20f, chipWidth, chipWidth, () => _session.SelectPaint(paint), CarCrashHudInput.PaintColors[i], White);
+                    x + i * spacing, y + (38f - chipWidth) / 2, chipWidth, chipWidth, () => _session.SelectPaint(paint), CarCrashHudInput.PaintColors[i], White);
                 var graphic = (RacingHudGraphic)button.targetGraphic;
                 graphic.rectTransform.sizeDelta = new Vector2(chipWidth, chipWidth);
                 graphic.shape = RacingHudGraphic.Shape.Circle;
@@ -207,25 +215,17 @@ namespace CarCrash
                 mark.symbol = RacingHudGraphic.Symbol.Lock;
                 _goldLock = mark.gameObject;
             }
-            var goldX = x + _swatches.Length * spacing - 1f;
-            _goldHint = Label(root, "Gold medal unlock", goldX, y + 20f, width - (goldX - x), chipWidth, 12, Muted).gameObject;
+            _goldHint = FitLine(Label(root, "Gold medal unlock", paintX, y + 18f, x + width - paintX, 20, 12, Muted), 10).gameObject;
         }
 
         private void SelectGarageShelf(int index)
         {
+            if (_garagePalette.activeSelf) ShowGaragePalette(false);
             if (_shownShelf == index) return;
             var shelf = _garageShelves[index];
             if (shelf.Tiles.Count == 0) return;
             var last = _lastShelfRide[index];
             _session.SelectVehicle(last >= 0 ? last : shelf.Tiles[0].Index);
-        }
-
-        private void ScrollGarageShelf(int direction)
-        {
-            if (_shownShelf < 0) return;
-            var scroll = _garageShelves[_shownShelf].Scroll;
-            var offset = Mathf.Max(0f, -scroll.content.anchoredPosition.x);
-            PositionGarageShelf(scroll, offset + direction * GarageCardStep);
         }
 
         private static void PositionGarageShelf(ScrollRect scroll, float offset)
@@ -243,6 +243,7 @@ namespace CarCrash
 
         private void RefreshGarageCatalog()
         {
+            if (_garagePalette.activeSelf) ShowGaragePalette(false);
             var garage = _session.Garage;
             var ride = garage?.Current;
             var shelfIndex = ride?.premium == true ? 1 : 0;
@@ -252,9 +253,9 @@ namespace CarCrash
 
             SetText(_vehicleName, ride == null ? "Roadbreaker GT" : GarageName(ride.displayName));
             SetText(_garageClass, ride == null ? "" : FormatGarageClass(ride));
-            SetText(_comparisonLabel, _compareAgainst == null ? "Compare cars" :
+            SetText(_comparisonLabel, _compareAgainst == null ? "Compare" :
                 "vs. " + GarageTileName(_compareAgainst) + "   ×");
-            SetGarageGauge(0, ride == null ? "—" : $"{ride.topSpeed:0} km/h", (ride?.topSpeed ?? 0f) / 320f, _compareAgainst?.topSpeed / 320f);
+            SetGarageGauge(0, ride == null ? "—" : $"{ride.topSpeed:0}", (ride?.topSpeed ?? 0f) / 320f, _compareAgainst?.topSpeed / 320f);
             SetGarageGauge(1, ride == null ? "—" : $"{ride.acceleration:0.0}", (ride?.acceleration ?? 0f) / 14f, _compareAgainst?.acceleration / 14f);
             SetGarageGauge(2, ride == null ? "—" : $"{ride.steering:0}°", (ride?.steering ?? 0f) / 46f, _compareAgainst?.steering / 46f);
             SetGarageGauge(3, ride == null ? "—" : $"{ride.impactResistance * 100f:0}", ride?.impactResistance ?? 0f, _compareAgainst?.impactResistance);
@@ -265,14 +266,10 @@ namespace CarCrash
                 _shownShelf = shelfIndex;
                 _garageShelves[0].Scroll.gameObject.SetActive(shelfIndex == 0);
                 _garageShelves[1].Scroll.gameObject.SetActive(shelfIndex == 1);
-                TintGarageTab(_fleetTab, shelfIndex == 0, CoastalHudTheme.Seafoam);
-                TintGarageTab(_premiumTab, shelfIndex == 1, PremiumAccent);
-                _shelfPrevious.interactable = _shelfNext.interactable = shelf.Scroll.content.rect.width > shelf.Scroll.viewport.rect.width;
+                SetShelfTab(_fleetTab, shelfIndex == 0, Accent);
+                SetShelfTab(_premiumTab, shelfIndex == 1, PremiumAccent);
             }
 
-            SetText(_garageShelfTitle, _compareAgainst == null
-                ? (shelfIndex == 1 ? "Premium collection" : "Your fleet") + $"  ·  {shelf.Tiles.Count}"
-                : _compareAgainst == ride ? "Select another car" : "White marks = pinned car");
             for (var i = 0; i < shelf.Tiles.Count; i++)
             {
                 var tile = shelf.Tiles[i];
@@ -280,8 +277,9 @@ namespace CarCrash
                 var active = tile.Index == selected;
                 var accent = spec.premium ? PremiumAccent : CoastalHudTheme.Seafoam;
                 var locked = CarCrashHudInput.RideLocked(spec);
-                tile.Surface.color = active ? spec.premium ? new Color32(70, 52, 34, 255) : SelectedColor : GarageTile;
-                tile.Surface.borderColor = active ? accent : BorderColor;
+                tile.Surface.color = active ? spec.premium ? new Color32(70, 52, 34, 255) : SelectedColor : GarageSlate;
+                tile.Surface.borderColor = active ? accent : Color.clear;
+                tile.Surface.strokeWidth = active ? 1.5f : 0f;
                 tile.Surface.SetVerticesDirty();
                 tile.Name.color = active ? accent : White;
                 SetText(tile.Status, spec.premium ? locked ? "Locked" : "Ready" : spec.allWheelDrive ? "AWD" : "RWD");
@@ -302,16 +300,22 @@ namespace CarCrash
             var ride = _session.Garage?.Current;
             var premium = ride?.premium == true;
             var time = CarCrashHudInput.RentalRemaining(ride);
-            var locked = premium && time.Ticks == 0L;
-            var status = !premium ? "" : locked ? "24h via clip" : time.TotalHours >= 1
+            var owned = GarageEconomy.Owns(ride);
+            var locked = CarCrashHudInput.RideLocked(ride);
+            var status = owned ? (premium ? "Owned" : "") : locked ? $"{GarageEconomy.Price(ride):N0} CR" : time.TotalHours >= 1
                 ? $"{time.Hours + time.Days * 24}h {time.Minutes:00}m left" : $"{Mathf.Max(1, Mathf.CeilToInt((float)time.TotalMinutes))}m left";
-            SetText(_garageStatus, status);
+            SetText(_garageStatus, ride == null ? "" : status);
+            _garageStatus.color = owned ? Accent : PremiumAccent;
+            SetText(_garageBalance, CoastWallet.Balance.ToString("N0"));
+            SetText(_tuneAction, owned ? "Tune" : "Buy");
+            _tuneAction.color = owned ? Accent : PremiumAccent;
             if (_garageShelves[1] != null)
                 foreach (var tile in _garageShelves[1].Tiles)
                     tile.Lock.SetActive(CarCrashHudInput.RideLocked(_session.Garage.vehicles[tile.Index]));
-            SetText(_garageDrive, locked ? "Watch clip" : _session.GarageForMission ? "Use car" : "Drive");
-            _garageDrive.GetComponentInParent<RacingHudGraphic>().color = premium ? PremiumAccent : Primary;
+            SetText(_garageDrive, locked ? "Watch clip   ·   24h pass" : _session.GarageForMission ? "Use car" : "Drive");
+            _garageDrive.GetComponentInParent<RacingHudGraphic>(true).color = premium ? PremiumAccent : Energy;
             _customizeRide.interactable = ride != null && !locked;
+            _customizeRide.GetComponentInChildren<Text>(true).color = locked ? new Color32(124, 141, 163, 255) : Frost;
         }
 
         private void TickGarageRental()
@@ -326,6 +330,15 @@ namespace CarCrash
         {
             SetText(_garageStatAmounts[index], amount);
             _garageMeters[index].SetValue(progress, pinned);
+        }
+
+        private static void SetShelfTab(Button button, bool active, Color tint)
+        {
+            var graphic = (RacingHudGraphic)button.targetGraphic;
+            graphic.strokeWidth = 0;
+            graphic.color = active ? GarageTile : ToolSurface;
+            graphic.SetVerticesDirty();
+            button.GetComponentInChildren<Text>(true).color = active ? tint : Mist;
         }
 
         private static void TintGarageTab(Button button, bool active, Color tint)

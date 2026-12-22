@@ -8,11 +8,20 @@ namespace CarCrash
     {
         public bool SelectedRideLocked => RideLocked(Garage?.Current);
 
-        public static bool RideLocked(GarageVehicle ride) => ride?.premium == true && RentalRemaining(ride) == TimeSpan.Zero;
+        public static bool RideLocked(GarageVehicle ride) => ride?.premium == true &&
+            !GarageEconomy.Owns(ride) && RentalRemaining(ride) == TimeSpan.Zero;
+
+        public bool PurchaseSelectedRide()
+        {
+            if (Phase != RunPhase.Showroom || Garage == null || !Garage.TryPurchaseCurrent()) return false;
+            RememberRide();
+            Hud.RefreshVehicle();
+            return true;
+        }
 
         public static TimeSpan RentalRemaining(GarageVehicle ride)
         {
-            if (ride?.premium != true || !long.TryParse(PlayerPrefs.GetString(RentalKey(ride.id)),
+            if (ride?.premium != true || GarageEconomy.Owns(ride) || !long.TryParse(PlayerPrefs.GetString(RentalKey(ride.id)),
                 NumberStyles.None, CultureInfo.InvariantCulture, out var expires) || expires > DateTime.MaxValue.Ticks)
                 return TimeSpan.Zero;
             return TimeSpan.FromTicks(Math.Max(0L, expires - DateTime.UtcNow.Ticks));

@@ -8,7 +8,7 @@ namespace CarCrash
     {
         private GameObject _settings;
         private Button _motionSetting, _centerSetting, _demoSetting;
-        private Text _motionState, _effectsState, _demoState, _settingsHint;
+        private Text _weatherState, _motionState, _effectsState, _demoState, _settingsHint;
         private readonly (Graphic tile, Text label, Graphic icon)[] _lightingOptions = new (Graphic, Text, Graphic)[3];
 #if !UNITY_IOS || UNITY_EDITOR
         private Text _musicState;
@@ -36,7 +36,7 @@ namespace CarCrash
             var width = Mathf.Min(_width - 30f, _portrait ? 450f : 690f);
             var columns = !_portrait && width > 555f ? 2 : 1;
             const float pad = 20f, gap = 9f;
-            var optionCount = 6;
+            var optionCount = 7;
 #if UNITY_IOS && !UNITY_EDITOR
             var adControlsAvailable = iOSAppServices.AdControlsAvailable;
             if (adControlsAvailable) optionCount += 2;
@@ -107,13 +107,19 @@ namespace CarCrash
                 ShowSettings(false);
                 _session.StartDrivingDemo();
             },out _demoState);
+            Option(6, "Weather", "Rain showers", () =>
+            {
+                CoastalDrive.SetRainEnabled(!CoastalDrive.RainEnabled);
+                RefreshSettings();
+                if (_home.activeSelf) RefreshHome();
+            }, out _weatherState);
 
 #if UNITY_IOS && !UNITY_EDITOR
             if (adControlsAvailable)
             {
-                Option(6, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
+                Option(7, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
                 SetText(adPrivacyState, "Options");
-                Option(7, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
+                Option(8, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
                 SetText(reportState, "Report");
             }
 #endif
@@ -203,6 +209,7 @@ namespace CarCrash
 #endif
             SetText(_effectsState, _session.Soundtrack.EffectsEnabled ? "On" : "Off");
             RefreshLightingOptions();
+            SetText(_weatherState, CoastalDrive.RainEnabled ? "On" : "Off");
             SetText(_demoState, home ? "Replay" : "Home");
             SetText(_settingsHint, centering ? "Keep the phone steady while steering centers."
                 : motionEnabled ? "Hold the phone straight and tap Center tilt. The arrow buttons still steer."

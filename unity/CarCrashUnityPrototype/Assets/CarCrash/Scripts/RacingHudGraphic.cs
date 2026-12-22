@@ -7,8 +7,8 @@ namespace CarCrash
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed partial class RacingHudGraphic : MaskableGraphic
     {
-        public enum Shape { Panel, Gauge, Radar, Atmosphere, CityMap, Circle, Icon, CoursePreview, ImpactArt, RaceArt, CoastArt }
-        public enum Symbol { Play, ArrowLeft, ArrowRight, Map, Camera, Recover, Pause, Garage, Bolt, Plus, Minus, Locate, Lock, Day, Sunset, Night }
+        public enum Shape { Panel, Gauge, Radar, Atmosphere, CityMap, Circle, Icon, CoursePreview, ImpactArt, RaceArt, CoastArt, HomeShade, RaceStripe }
+        public enum Symbol { Play, ArrowLeft, ArrowRight, Map, Camera, Recover, Pause, Garage, Bolt, Plus, Minus, Locate, Lock, Day, Sunset, Night, Sliders, Cloud, Gift, Flag, Network, Guide, Burst, Compass }
         public Symbol symbol;
         public float cornerRadius=16,strokeWidth=1;
         public Color borderColor=CoastalHudTheme.Border;
@@ -31,6 +31,30 @@ namespace CarCrash
             var r = rectTransform.rect;
             switch (shape)
             {
+                case Shape.HomeShade:
+                    var baseColor = new Color(.023f,.044f,.085f,1);
+                    var clear = new Color(baseColor.r,baseColor.g,baseColor.b,0);
+                    Vector2 At(float y) => new(r.xMax, r.yMin + y*r.height);
+                    GradientQuad(vh,r.min,At(.23f),baseColor,baseColor);
+                    GradientQuad(vh,new Vector2(r.xMin,At(.23f).y),At(.49f),baseColor,clear);
+                    GradientQuad(vh,new Vector2(r.xMin,At(.6f).y),At(.82f),clear,baseColor*.92f);
+                    GradientQuad(vh,new Vector2(r.xMin,At(.82f).y),r.max,baseColor*.92f,baseColor);
+                    if (showroom)
+                    {
+                        var edge = new Vector2(r.xMin+r.width*.57f,r.yMin);
+                        Four(vh,new Vector2(r.xMin,r.yMax),r.min,edge,new Vector2(edge.x,r.yMax),baseColor,clear);
+                    }
+                    break;
+                case Shape.RaceStripe:
+                    for (var i=0; i<3; i++)
+                    {
+                        var a = r.min + Vector2.right * r.width * .23f * i;
+                        var delta = new Vector2(r.width*.29f,r.height);
+                        var dx = new Vector2(r.width*.15f,0);
+                        var tint = color; tint.a *= .28f+i*.36f;
+                        Four(vh,a,a+dx,a+dx+delta,a+delta,tint,tint);
+                    }
+                    break;
                 case Shape.Gauge: Gauge(vh, r); break;
                 case Shape.Radar: Radar(vh, r); break;
                 case Shape.CityMap: Radar(vh,r);break;
@@ -84,6 +108,39 @@ namespace CarCrash
             void L(float x,float y,float a,float b)=>Line(vh,P(x,y),P(a,b),Mathf.Max(1.5f,r.width*.075f),color);
             switch(symbol)
             {
+                case Symbol.Sliders:
+                    L(.1f,.7f,.9f,.7f); L(.1f,.3f,.9f,.3f);
+                    Disc(vh,P(.33f,.7f),r.width*.115f,color); Disc(vh,P(.69f,.3f),r.width*.115f,color);break;
+                case Symbol.Guide:
+                    CircleArc(vh,r.center,r.width*.39f,r.width*.066f,0,360,color);
+                    L(.5f,.24f,.5f,.55f);Disc(vh,P(.5f,.7f),r.width*.048f,color);break;
+                case Symbol.Cloud:
+                    L(.23f,.34f,.77f,.34f);CircleArc(vh,P(.23f,.5f),r.width*.16f,r.width*.07f,85,185,color);
+                    CircleArc(vh,P(.77f,.5f),r.width*.16f,r.width*.07f,-90,185,color);
+                    CircleArc(vh,P(.5f,.62f),r.width*.26f,r.width*.07f,0,180,color);
+                    L(.37f,.24f,.29f,.08f); L(.62f,.24f,.54f,.08f);break;
+                case Symbol.Gift:
+                    L(.14f,.64f,.86f,.64f);L(.14f,.47f,.86f,.47f);L(.15f,.64f,.15f,.47f);L(.85f,.64f,.85f,.47f);
+                    L(.2f,.47f,.2f,.12f);L(.8f,.47f,.8f,.12f);L(.2f,.12f,.8f,.12f);L(.5f,.12f,.5f,.64f);
+                    CircleArc(vh,P(.37f,.77f),r.width*.125f,r.width*.06f,0,360,color);
+                    CircleArc(vh,P(.63f,.77f),r.width*.125f,r.width*.06f,0,360,color);break;
+                case Symbol.Flag:
+                    L(.16f,.1f,.16f,.9f);
+                    for(int i=0;i<5;i++) for(int j=0;j<3;j++)
+                        if ((i+j)%2 == 0) Quad(vh,P(.18f+.142f*i,.43f+.15f*j),P(.322f+.142f*i,.58f+.15f*j),color);
+                    break;
+                case Symbol.Network:
+                    for(int i=0;i<3;i++) CircleArc(vh,P(.5f,.1f),r.width*(.25f+.23f*i),r.width*.075f,46,88,color);
+                    Disc(vh,P(.5f,.15f),r.width*.075f,color);break;
+                case Symbol.Compass:
+                    CircleArc(vh,r.center,r.width*.405f,r.width*.065f,0,360,color);
+                    Triangle(vh,P(.72f,.74f),P(.57f,.4f),P(.28f,.26f),color);
+                    Triangle(vh,P(.72f,.74f),P(.43f,.6f),P(.28f,.26f),color);break;
+                case Symbol.Burst:
+                    L(.21f,.13f,.29f,.41f);L(.29f,.41f,.08f,.55f);L(.08f,.55f,.34f,.59f);
+                    L(.34f,.59f,.3f,.9f);L(.3f,.9f,.5f,.71f);L(.5f,.71f,.83f,.88f);
+                    L(.83f,.88f,.72f,.58f);L(.72f,.58f,.94f,.39f);L(.94f,.39f,.65f,.4f);
+                    L(.65f,.4f,.65f,.12f);L(.65f,.12f,.48f,.29f);L(.48f,.29f,.21f,.13f);break;
                 case Symbol.Play:Triangle(vh,P(.29f,.15f),P(.85f,.5f),P(.29f,.85f),color);break;
                 case Symbol.ArrowLeft:L(.82f,.5f,.18f,.5f);L(.18f,.5f,.48f,.8f);L(.18f,.5f,.48f,.2f);break;
                 case Symbol.ArrowRight:L(.18f,.5f,.82f,.5f);L(.82f,.5f,.52f,.8f);L(.82f,.5f,.52f,.2f);break;

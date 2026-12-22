@@ -24,8 +24,10 @@ namespace CarCrash
         public ImpactMission Mission { get; private set; }
         public ElysianPlayGames PlayGames { get; private set; }
         public ElysianSoundtrack Soundtrack { get; private set; }
-        public ImpactCourse SelectedCourse => DrivingDemoActive ? DemoCourse : IsTrial ? TimeTrialCareer.Levels[TrialIndex] : ImpactCourse.Catalog[_selectedCourse];
-        public bool CourseUnlocked => DrivingDemoActive || (IsTrial ? DailyTrial || TimeTrialCareer.Unlocked(TrialIndex) : ImpactCareer.Unlocked(_selectedCourse));
+        public ImpactCourse SelectedCourse => DrivingDemoActive ? DemoCourse :
+            InCareer ? Goal.Trial ? TimeTrialCareer.Levels[Goal.Route] : Goal.Course ? ImpactCourse.Catalog[Goal.Route] : ImpactCourse.Catalog[0] :
+            IsDuel ? TimeTrialCareer.Levels[Duel.Course] : IsTrial ? TimeTrialCareer.Levels[TrialIndex] : ImpactCourse.Catalog[_selectedCourse];
+        public bool CourseUnlocked => DrivingDemoActive || InCareer || IsDuel || (IsTrial ? DailyTrial || TimeTrialCareer.Unlocked(TrialIndex) : ImpactCareer.Unlocked(_selectedCourse));
         public bool NextCourseUnlocked => IsTrial ? !DailyTrial && TimeTrialCareer.Unlocked(TrialIndex + 1) : ImpactCareer.Unlocked(_selectedCourse + 1);
         public float ElapsedSeconds { get; private set; }
         public float PeakSpeed { get; private set; }
@@ -90,9 +92,12 @@ namespace CarCrash
             CameraRig.SetShowcase(true);
             CameraRig.HomeScreen = Phase == RunPhase.Home;
             if (Phase == RunPhase.Showroom) EnterGarageShowroom();
+            Coast = gameObject.AddComponent<CoastalDrive>();
+            Coast.Initialize(this);
             Hud = gameObject.AddComponent<RacingHudView>();
             BuildDrivingDemo();
             Hud.Initialize(this);
+            ResumeProgress();
             if (_retryImmediately)
             {
                 _retryImmediately = false;
@@ -104,6 +109,12 @@ namespace CarCrash
         private void Update()
         {
             if (Hud == null) return;
+            if (Duel != null) StepDuel();
+            if (Hud.HubVisible)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape)) Hud.CloseHub();
+                return;
+            }
             if (Hud.PremiumVideoVisible)
             {
                 if (Input.GetKeyDown(KeyCode.Escape)) Hud.ClosePremiumVideo();
@@ -142,7 +153,7 @@ namespace CarCrash
             if (Phase == RunPhase.Countdown)
             {
                 if (!_focused) return;
-                CountdownRemaining -= Time.unscaledDeltaTime;
+                CountdownRemaining = IsDuel ? Duel.Remaining(Time.realtimeSinceStartup) : CountdownRemaining - Time.unscaledDeltaTime;
                 if (CountdownRemaining <= 0f)
                 {
                     vehicle.ResetForRelaunch(0f);
@@ -154,7 +165,7 @@ namespace CarCrash
             }
             else if (Phase == RunPhase.Driving)
             {
-                ElapsedSeconds += Time.unscaledDeltaTime;
+                ElapsedSeconds = IsDuel ? -Duel.Remaining(Time.realtimeSinceStartup) + _penalty : ElapsedSeconds + Time.unscaledDeltaTime;
                 PeakSpeed = Mathf.Max(PeakSpeed, vehicle.SpeedKmh);
                 if (Input.GetKeyDown(KeyCode.C)) CycleCamera();
                 if (Input.GetKeyDown(KeyCode.B) || Input.GetKeyDown(KeyCode.LeftControl)) ActivateBoost();
@@ -172,11 +183,9 @@ namespace CarCrash
                 var throttle = brake ? 0f : reverse ? -1f : gas ? 1f : 0f;
                 var steering = left || right ? (right ? 1f : 0f) - (left ? 1f : 0f) : _motionSteering.Value;
                 vehicle.SetMobileInput(steering, throttle, brake ? 1f : 0f);
-                if (IsMission)
-                {
-                    Mission.Step(ElapsedSeconds);
-                    if (Mission.Completed || Mission.TimedOut) FinishRun();
-                }
+                if (IsMission) Mission.Step(ElapsedSeconds);
+                StepProgress();
+                if (IsMission && (Mission.Completed || Mission.TimedOut)) FinishRun();
             }
             Hud.RefreshTelemetry();
         }
@@ -196,6 +205,7 @@ namespace CarCrash
             CountdownRemaining = 3f;
             vehicle.SetMobileInput(0f, 0f, 0f);
             if (IsMission) Mission.Prepare(SelectedCourse, vehicle, Garage);
+            BeginProgress();
             CameraRig.SetShowcase(false);
             Hud.RefreshPhase();
         }
@@ -305,12 +315,14 @@ namespace CarCrash
         {
             if (Phase != RunPhase.Driving && Phase != RunPhase.Paused) return;
             ReleaseInput();
+            Coast.ResetJump();
             if (IsMission)
             {
                 if (_recovery != null && _recovery.RecoverFromCheckpoint(Mission.RecoveryPosition, Mission.RecoveryRotation))
                 {
                     Mission.SyncPosition();
                     if (IsTrial) ElapsedSeconds += 4f;
+                    if (IsDuel) _penalty += 4f;
                 }
             }
             else
@@ -371,7 +383,7 @@ namespace CarCrash
             if (IsMission)
             {
                 Mission.Stop();
-                if (Mission.Completed && !DrivingDemoActive)
+                if (Mission.Completed && !DrivingDemoActive && !IsDuel && !InCareer)
                 {
                     if (IsTrial) NewBest = TimeTrialCareer.Record(TrialIndex, _dailyTrialDay, ElapsedSeconds);
                     else
@@ -382,6 +394,8 @@ namespace CarCrash
                 }
             }
             else SaveBestScore();
+            if (IsDuel) Duel.Finish(Mission.Completed ? ElapsedSeconds : 0);
+            BankRewards();
             Hud.RefreshPhase();
         }
 
@@ -407,7 +421,9 @@ namespace CarCrash
 
         public void ActivateBoost()
         {
-            if (Phase == RunPhase.Driving) vehicle.TryBoost(1.55f);
+            if (Phase != RunPhase.Driving) return;
+            if (Coast.Airborne) Coast.Trick();
+            else vehicle.TryBoost(1.55f);
         }
         public void CycleCamera()
         {
@@ -502,14 +518,27 @@ namespace CarCrash
         public void RestartRun()
         {
             if (Phase != RunPhase.Results) return;
+            if (IsDuel) { ReturnHome(); return; }
+            if (InCareer)
+            {
+                _retryCareer = CareerIndex;
+                _selectedMode = DriveMode.FreeDrive;
+                ReloadScene();
+                return;
+            }
             _retryImmediately = true;
             _selectedMode = Mode;
             ReloadScene();
         }
+        public void ReturnToCareer()
+        {
+            _returnCareer = true;
+            ReturnHome();
+        }
         public void ReturnToShowroom()
         {
             _retryImmediately = false;
-            _selectedMode = Mode;
+            _selectedMode = InCareer || IsDuel ? DriveMode.FreeDrive : Mode;
             _nextMenu = RunPhase.Showroom;
             ReloadScene();
         }
@@ -531,6 +560,7 @@ namespace CarCrash
         }
         private void ReloadScene()
         {
+            BankRewards();
             LeaveGarageShowroom();
             if (!IsMission) SaveBestScore();
             ReleaseInput();
@@ -555,6 +585,7 @@ namespace CarCrash
         }
         private void OnDestroy()
         {
+            LeaveDuel();
             Time.timeScale = 1f;
             Time.fixedDeltaTime = 0.02f;
         }

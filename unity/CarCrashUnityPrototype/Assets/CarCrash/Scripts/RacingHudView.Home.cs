@@ -7,68 +7,90 @@ namespace CarCrash
 {
     public sealed partial class RacingHudView
     {
-        private Text _homeRide, _homeTrial, _homeTime;
-        private RacingHudGraphic _sunIcon;
+        private Text _homeRide, _homeClass, _homeCoins, _homeChapter, _homeTime;
+        private GameObject _dailyDot;
         private DateTime _homeDay;
         private CityLightingRig.TimeOfDay _shownTime;
+        private static readonly Color Frost = new Color32(244, 248, 255, 255);
+        private static readonly Color Mist = new Color32(176, 193, 215, 255);
+        private static readonly Color NightPanel = new Color32(17, 28, 46, 247);
+        private static readonly Color Energy = new Color32(255, 103, 72, 255);
 
         private void BuildHome(Transform root)
         {
-            var pad = _portrait ? 16f : 36f;
-            var w = _width - pad * 2;
+            var pad = _portrait ? 20f : _compactWide ? 24f : 42f;
+            var wide = !_portrait;
+            var tight = _compactWide || _height < 650;
+            float w = Mathf.Min(_width - pad * 2, wide ? Mathf.Min(475, _width * .415f) : 610);
+            float x = wide ? pad : (_width - w) * .5f;
             var right = _width - pad;
-            var headerY = _portrait ? 14f : 20f;
-            var settingsWidth = Mathf.Min(Mathf.Max(110, Units(81)), (w - 20f) / 3f);
-            var cycle = ActionButton(root, "Cycle lighting", "", _portrait ? pad : right - 3 * settingsWidth - 16,
-                headerY, settingsWidth, 44, CycleLighting, PanelColor, White, 14);
-            _sunIcon = Shape(cycle.transform, "Time of day", 10, 11, 22, 22, RacingHudGraphic.Shape.Icon, CoastalHudTheme.Amber);
-            _homeTime = cycle.GetComponentInChildren<Text>();
-            _homeTime.rectTransform.anchoredPosition = new Vector2(32, 0);
-            _homeTime.rectTransform.sizeDelta = new Vector2(settingsWidth - 36, 44);
-            FitLine(_homeTime, 12);
-            ActionButton(root, "Home driving guide", "Controls", right - settingsWidth * 2 - 8, headerY,
-                settingsWidth, 44, () => ShowHelp(true), PanelColor, White, 15);
-            ActionButton(root, "Home settings", "Settings", right - settingsWidth, headerY,
-                settingsWidth, 44, () => ShowSettings(true), PanelColor, White, 15);
+            Shape(root, "Cinematic fade", -100, -80, _width + 200, _height + 160,
+                RacingHudGraphic.Shape.HomeShade, Color.white).showroom = wide;
+            PlaceLogo(root, "Coastal Circuit home logo", x, 14, Mathf.Min(w*.42f, tight ? 114 : 151));
+            const float size = 44;
+            float top = tight ? 15 : 23;
+            void Utility(string key, float left, float y, RacingHudGraphic.Symbol symbol, UnityAction action)
+            {
+                var b = ActionButton(root,key,"",left,y,size,size,action,NightPanel,Frost);
+                var rim = (RacingHudGraphic)b.targetGraphic;
+                rim.cornerRadius = 22; rim.borderColor = new Color(1,1,1,.19f);
+                Glyph(b.transform,symbol,10,10,24,Frost);
+            }
+            Utility("Home settings",right-size,top,RacingHudGraphic.Symbol.Sliders,()=>ShowSettings(true));
+            Utility("Home driving guide",right-2*size-6,top,RacingHudGraphic.Symbol.Guide,()=>ShowHelp(true));
+            var cashWidth = Mathf.Min(136, right - 2*size - 12 - x - Mathf.Min(w*.42f,151) - 6);
+            _homeCoins = FitLine(Label(root,"",right - 2*size - 12 - cashWidth,top,cashWidth,44,
+                17,CoastalHudTheme.Amber,TextAnchor.MiddleRight),11);
+            var heroY = tight ? _height - 175 : _height - 212;
+            var titleY = wide ? Mathf.Min(_height*.27f,heroY-115) : _height*.141f;
+            var textWidth = w;
+            Shape(root,"Speed lines",x,titleY+5,27,13,RacingHudGraphic.Shape.RaceStripe,Energy);
+            _homeClass = FitLine(Label(root,"",x+34,titleY,textWidth-34,22,13,Mist),11);
+            _homeRide = FitLine(Label(root,"",x-2,titleY+20,textWidth,wide && !tight ? 62 : 49,wide && !tight ? 48 : 35,Frost),16);
+            _homeRide.fontStyle = FontStyle.BoldAndItalic;
+            _homeTime = FitLine(Label(root,"",x,titleY+(wide && !tight ? 85 : 69),textWidth,21,14,Frost),11);
+            _homeTime.font = _mediumFont;
 
-            var logoWidth = _portrait ? Mathf.Min(w * .88f, _height * .46f) : Mathf.Min(w * .39f, _height * .72f);
-            PlaceLogo(root, "Coastal Circuit home logo", _portrait ? (_width - logoWidth) * .5f : pad,
-                _portrait ? _height * .105f : _height * .12f, logoWidth);
+            var heroH = tight ? 55f : 70f;
+            var career = ActionButton(root,"Career","",x,heroY,w,heroH,OpenCareer,Energy,Ink);
+            var panel = (RacingHudGraphic)career.targetGraphic;
+            panel.cornerRadius = 10; panel.strokeWidth = 0;
+            Shape(panel.transform,"Track stripes",w-128,0,116,heroH,RacingHudGraphic.Shape.RaceStripe,new Color(1f,1f,1f,.14f));
+            FitLine(Label(panel.transform,"CAREER",18,tight ? 2 : 7,w-80,36,26,new Color32(19,20,29,255)),18).fontStyle=FontStyle.BoldAndItalic;
+            _homeChapter=FitLine(Label(panel.transform,"",19,tight ? 32 : 42,w-70,23,14,Ink),11);
+            _homeChapter.font=_mediumFont;
+            Glyph(panel.transform,RacingHudGraphic.Symbol.ArrowRight,w-48,(heroH-31)*.5f,31,Ink);
 
-            // Keep the live vehicle centered in the gap between branding and controls.
-            var gap = _portrait ? 10 : 14;
-            var bottom = _height - (Application.isMobilePlatform ? 16f : 34f);
-            var h = _portrait ? Mathf.Min(100f, _height * .114f) : Mathf.Min(138f, _height * .19f);
-            var y = bottom - h;
-            var heroWidth = _portrait ? w : (w - gap * 2) * .39f;
-            var half = _portrait ? (w - gap) / 2 : (w - heroWidth - 2 * gap) / 2;
-            var heroY = _portrait ? y - gap - h : y;
-            var heroX = _portrait ? (_width - w) * .5f : pad;
-            var otherX = _portrait ? heroX : pad + heroWidth + gap;
-            var rideWidth = _portrait ? w : Mathf.Min(420, w * .43f);
-            var ride = ActionButton(root, "Open garage", "", heroX, heroY - gap - 56,
-                rideWidth, 56, _session.OpenGarage, PanelColor, White);
-            Glyph(ride.transform, RacingHudGraphic.Symbol.Garage, 15, 15, 26, Accent);
-            _homeRide = Label(ride.transform, "", 53, 0, rideWidth - 168, 56, 18, White);
-            FitLine(_homeRide, 13);
-            Label(ride.transform, "Garage", rideWidth - 108, 0, 66, 56, 15, Accent, TextAnchor.MiddleRight).font = _mediumFont;
-            Glyph(ride.transform, RacingHudGraphic.Symbol.ArrowRight, rideWidth - 34, 18, 20, Accent);
-            ModeCard(root, "Impact Run", "Impact Run", "Smash targets for points", heroX, heroY, heroWidth, h,
-                _session.StartImpactRun, RacingHudGraphic.Shape.ImpactArt, Primary, Ink);
-            ModeCard(root, "Race mode", "Race", "Time trials", otherX, y, half, h,
-                _session.StartTimeTrial, RacingHudGraphic.Shape.RaceArt, new Color32(22, 82, 88, 253), White);
-            ModeCard(root, "Free Drive", "Free Drive", "Smash streaks", otherX + half + gap, y, half, h,
-                _session.StartFreeDrive, RacingHudGraphic.Shape.CoastArt, new Color32(37, 44, 76, 253), White);
+            var rowY=heroY+heroH+7;
+            var quick=ActionButton(root,"Quick play","",x,rowY,w,45,OpenQuick,NightPanel,Frost);
+            var quickRim=(RacingHudGraphic)quick.targetGraphic;
+            quickRim.cornerRadius=10;
+            quickRim.rectTransform.sizeDelta=new Vector2(w,45);
+            FitLine(Label(quick.transform,"Quick play",18,0,w-72,45,17,Frost),12).name="Quick play caption";
+            Glyph(quick.transform,RacingHudGraphic.Symbol.Flag,w-43,11,23,Accent);
+            var navY = rowY + (tight ? 46 : 55);
+            var slot = w/3;
+            Transform Dock(string key, string title,int i,RacingHudGraphic.Symbol symbol,UnityAction action)
+            {
+                var button=ActionButton(root,key,"",x+slot*i,navY+4,slot,61,action,Color.clear,Frost);
+                var t=button.transform;
+                Glyph(t,symbol,(slot-24)*.5f,6,24,Frost);
+                var caption=FitLine(Label(t,title,1,31,slot-2,22,13,Mist,TextAnchor.MiddleCenter),10);
+                caption.name=key+" caption";
+                caption.font=_mediumFont;
+                return t;
+            }
+            Dock("Open garage","Garage",0,RacingHudGraphic.Symbol.Garage,_session.OpenGarage);
+            var rewards=Dock("Daily rewards","Daily rewards",1,RacingHudGraphic.Symbol.Gift,OpenRewards);
+            _dailyDot=Shape(rewards,"Available",slot*.5f+10,5,8,8,RacingHudGraphic.Shape.Circle,Energy).gameObject;
+            Dock("Wi-Fi race","Multiplayer",2,RacingHudGraphic.Symbol.Network,OpenDuel);
+        }
 
-            var dailyWidth = _portrait ? Mathf.Min(w, 330) : Mathf.Min(rideWidth, 370);
-            var dailyY = _portrait ? _height * .105f + logoWidth / LogoAspect + 12f : _height * .12f + logoWidth / LogoAspect + 14f;
-            var daily = ActionButton(root, "Today’s race", "", _portrait ? (_width - dailyWidth) / 2f : pad,
-                dailyY, dailyWidth, 44, () => { _session.StartTimeTrial(); _session.ToggleDailyTrial(); }, PanelColor, White);
-            _homeTrial = Label(daily.transform, "", 15, 0, dailyWidth - 50, 44, 15, CoastalHudTheme.Amber);
-            FitLine(_homeTrial, 12);
-            Glyph(daily.transform, RacingHudGraphic.Symbol.ArrowRight, dailyWidth - 33, 12, 20, CoastalHudTheme.Amber);
-            if (!Application.isMobilePlatform)
-                Label(root, "Enter for Impact Run     /     G for Garage", pad, _height - 29, w, 23, 13, White);
+        private void StartDaily()
+        {
+            CloseHub();
+            _session.StartTimeTrial();
+            _session.ToggleDailyTrial();
         }
 
         private Text FitLine(Text label, int min)
@@ -82,55 +104,20 @@ namespace CarCrash
             return label;
         }
 
-        private void ModeCard(Transform root, string name, string title, string subtitle, float x, float y,
-            float w, float h, UnityAction onClick, RacingHudGraphic.Shape art, Color background, Color foreground)
-        {
-            var main = art == RacingHudGraphic.Shape.ImpactArt;
-            var card = ActionButton(root, name, "", x, y, w, h, onClick, background, foreground);
-            var shell = (RacingHudGraphic)card.targetGraphic;
-            shell.cornerRadius = 18;
-            shell.borderColor = new Color(1, 1, 1, .32f);
-            var inset = w < 225 ? 13 : 20;
-            var artWidth = Mathf.Min(w * (main ? .41f : .38f), h * (main ? 1.65f : 1.24f));
-            Shape(card.transform, name + " illustration", w - artWidth - 6, 5, artWidth, h - 10, art, Color.white);
-            var textWidth = w - inset - artWidth - 6;
-            var headline = main ? 32 : 25;
-            FitLine(Label(card.transform, title, inset, h * .5f - 33, textWidth, 40, headline, foreground), 14);
-            var detail = Label(card.transform, subtitle, inset, h * .5f + 6, textWidth, 25, main ? 15 : 14,
-                main ? Ink : new Color32(196, 231, 225, 255));
-            FitLine(detail, 11).font = _mediumFont;
-        }
-
-        private void CycleLighting()
-        {
-            var next = CityLightingRig.CurrentTime switch
-            {
-                CityLightingRig.TimeOfDay.Day => CityLightingRig.TimeOfDay.Sunset,
-                CityLightingRig.TimeOfDay.Sunset => CityLightingRig.TimeOfDay.Night,
-                _ => CityLightingRig.TimeOfDay.Day
-            };
-            CityLightingRig.SetTimeOfDay(next);
-            RefreshHome();
-        }
-
         private void RefreshHome()
         {
             var current = _session.Garage?.Current;
-            SetText(_homeRide, current == null ? "Roadbreaker" : current.shortName);
-            var today = DateTime.UtcNow;
-            _homeDay = today.Date;
-            var best = TimeTrialCareer.DailyBest(TimeTrialCareer.DayKey(today));
-            SetText(_homeTrial, "Daily race   /   " + (best > 0 ? "Best " + TimeTrialCareer.Format(best) :
-                TimeTrialCareer.Levels[TimeTrialCareer.DailyLevel(today)].Name));
+            _homeDay = DateTime.UtcNow.Date;
             _shownTime = CityLightingRig.CurrentTime;
-            SetText(_homeTime, _shownTime.ToString());
-            _sunIcon.symbol = _shownTime switch
-            {
-                CityLightingRig.TimeOfDay.Sunset => RacingHudGraphic.Symbol.Sunset,
-                CityLightingRig.TimeOfDay.Night => RacingHudGraphic.Symbol.Night,
-                _ => RacingHudGraphic.Symbol.Day
-            };
-            _sunIcon.SetVerticesDirty();
+            SetText(_homeRide,current?.displayName.ToUpperInvariant() ?? "ROADBREAKER GT");
+            SetText(_homeClass,current?.category.ToUpperInvariant() ?? "PERFORMANCE COUPE");
+            SetText(_homeCoins,$"{CoastWallet.Balance:N0}  CR");
+            var id = CoastCareer.Recommended;
+            SetText(_homeChapter,CoastCareer.Done(id) ? "All 60 missions complete" :
+                $"Chapter {id / 10 + 1:00}    /    {CoastCareer.Event(id).Title}");
+            _dailyDot.SetActive(CoastDaily.CanClaim(CoastDaily.Today));
+            SetText(_homeTime,$"{_session.vehicle.maxSpeedKmh:0} km/h    /    {(current?.allWheelDrive == true ? "AWD" : "RWD")}    /    {_shownTime}" +
+                (CoastalDrive.RainEnabled ? "  +  Rain" : ""));
         }
     }
 }
