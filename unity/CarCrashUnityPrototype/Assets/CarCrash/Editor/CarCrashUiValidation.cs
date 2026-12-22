@@ -116,6 +116,16 @@ namespace CarCrashEditor
                         Check(homeLogo != null && homeLogo.texture != null && homeLogo.texture.name == "CoastalCircuit" &&
                             homeLogo.uvRect.width > .8f && !homeLogo.raycastTarget,
                             "Home loads the supplied wordmark with its original proportions and keeps menu input unobstructed");
+                        GameObject.Find("Today’s race").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(_session.DailyTrial && _session.Phase == CarCrashHudInput.RunPhase.Briefing &&
+                            _session.CourseUnlocked, "The home shortcut opens the daily race even when that level is locked");
+                        _session.ReturnHome();
+                        var cycle = GameObject.Find("Cycle lighting").GetComponent<UnityEngine.UI.Button>();
+                        cycle.onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Sunset, "Home can preview sunset");
+                        cycle.onClick.Invoke();
+                        cycle.onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Day, "Home can cycle back to daylight");
                         _soundtrack = _session.Soundtrack;
                         var source = _soundtrack.GetComponent<AudioSource>();
                         Check(source.clip != null && source.clip.name == "ArcadeRush" && source.clip.length > 27f &&
@@ -357,6 +367,8 @@ namespace CarCrashEditor
                         Check(looseParts > 0, "Detached body panels keep collision shapes proportional to their real geometry");
                         Check(_session.scoring.Score > 0 && _session.scoring.SlowMotionActive && Time.timeScale < 1f,
                             "Impact updates score and activates cinematic slow motion");
+                        Check(_session.scoring.Streak.Count(Time.time) >= 2 && _session.scoring.Streak.BonusPoints > 0,
+                            "Successive traffic hits award a Free Drive streak bonus");
                         _session.PauseRun();
                         _pausedPosition = _session.vehicle.transform.position;
                         _pausedTime = _session.ElapsedSeconds;

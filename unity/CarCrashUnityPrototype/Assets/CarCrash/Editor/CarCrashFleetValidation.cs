@@ -80,6 +80,10 @@ namespace CarCrashEditor
                             }
                             Check(button!=null,"A working garage card exists for "+spec.displayName);
                             if(button==null)continue;
+                            var portrait = button.GetComponentInChildren<RawImage>();
+                            Check(portrait != null && portrait.enabled && portrait.texture != null &&
+                                portrait.texture.name == spec.id && !portrait.raycastTarget,
+                                "Garage card shows the correct model portrait for " + spec.id);
                             button.onClick.Invoke();
                             Check(_session.Garage.Current==spec && Mathf.Abs(_session.vehicle.GetComponent<Rigidbody>().mass-spec.mass)<1f,
                                 "The card selects the actual vehicle and its handling: "+spec.id);
@@ -141,7 +145,10 @@ namespace CarCrashEditor
                         Check(_drive.reverseHeading>5f,"Reverse steering changes the real heading: "+_drive.vehicle+" heading="+_drive.reverseHeading);
                         _session.Hud.ReleaseControls(); _index++;
                         if(_index<_session.Garage.vehicles.Length){_stage=1;break;}
-                        _session.Garage.Select(0); _next=EditorApplication.timeSinceStartup+.8; _stage=20; break;
+                        _session.Garage.Select(0);
+                        Check(_session.vehicle.SpeedKmh == 0 && !_session.vehicle.GetComponent<VehicleImpactEffects>().TireTracksActive,
+                            "Replacing a sliding car immediately clears speed and tire marks");
+                        _next=EditorApplication.timeSinceStartup+.8; _stage=20; break;
                     case 20:
                         Check(!_session.vehicle.GetComponent<VehicleImpactEffects>().TireTracksActive,
                             "A fresh garage selection has no tire trails");
@@ -281,9 +288,18 @@ namespace CarCrashEditor
             Check(garage.GetUpgrade(GarageUpgrade.Headlights) == 1 && garage.HeadlightColor.r > garage.HeadlightColor.b &&
                 garage.TryGetHeadlightLenses(out var left, out var right) && left.x < -.1f && right.x > .1f,
                 "Warm headlight selection uses the vehicle's separate front lens positions");
+            GameObject.Find("Customize Body").GetComponent<Button>().onClick.Invoke();
+            GameObject.Find("Next upgrade choice 3").GetComponent<Button>().onClick.Invoke();
+            Check(garage.GetUpgrade(GarageUpgrade.Livery) == 1, "The Body tab applies the first custom racing stripe");
             GameObject.Find("Close ride customization").GetComponent<Button>().onClick.Invoke();
+            GameObject.Find("Compare car").GetComponent<Button>().onClick.Invoke();
 
             _session.SelectVehicle(monster);
+            Check(garage.GetUpgrade(GarageUpgrade.Livery) == 0 &&
+                Array.Exists(GameObject.Find("Compare car").GetComponentsInChildren<Text>(),
+                    label => label.text == "vs. " + garage.vehicles[pickup].shortName + "   ×"),
+                "The monster truck keeps its own livery while comparing with the pickup");
+            GameObject.Find("Compare car").GetComponent<Button>().onClick.Invoke();
             Check(garage.GetUpgrade(GarageUpgrade.Wheels) == 0 && garage.GetUpgrade(GarageUpgrade.Headlights) == 0,
                 "Switching vehicles keeps the pickup's saved upgrades independent");
             garage.SetUpgrade(GarageUpgrade.Wheels, 3);
@@ -302,7 +318,8 @@ namespace CarCrashEditor
                 "Atlas can fit an LED bar and a distinct rally beam profile");
 
             _session.SelectVehicle(pickup);
-            Check(HasWheelFaces(garage, "Split spoke") && garage.GetUpgrade(GarageUpgrade.Headlights) == 1,
+            Check(HasWheelFaces(garage, "Split spoke") && garage.GetUpgrade(GarageUpgrade.Headlights) == 1 &&
+                garage.GetUpgrade(GarageUpgrade.Livery) == 1,
                 "Pickup options reload when the model is reinstantiated");
             RestoreTuningPreferences();
         }

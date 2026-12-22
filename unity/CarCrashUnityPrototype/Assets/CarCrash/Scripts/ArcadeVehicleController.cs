@@ -133,6 +133,9 @@ namespace CarCrash
 
         public void ResetForRelaunch(float delaySeconds = 1.15f)
         {
+            // The wheel reset suspends telemetry for a quarter second. Publish
+            // zero speed immediately so the last slide cannot seed a fresh trail.
+            SpeedKmh = CurrentSteer = CurrentThrottle = CurrentBrake = 0f;
             GetComponent<VehicleImpactEffects>()?.ResetTireTrails();
             transform.SetPositionAndRotation(_spawnPosition, _spawnRotation);
             _body.position = _spawnPosition;
@@ -154,7 +157,6 @@ namespace CarCrash
             _spawnPosition = position;
             _spawnRotation = rotation;
             ResetForRelaunch(0f);
-            SpeedKmh = CurrentSteer = CurrentThrottle = CurrentBrake = 0f;
         }
 
         private void FixedUpdate()

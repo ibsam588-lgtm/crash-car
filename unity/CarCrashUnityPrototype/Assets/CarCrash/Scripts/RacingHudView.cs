@@ -135,8 +135,12 @@ namespace CarCrash
             _race = Group(_safe, "Driving telemetry");
             BuildRace(_race.transform);
             _countdown = Group(_safe, "Starting lights");
-            _countdownText = Label(_countdown.transform, "3", _width * 0.5f - 90, _height * 0.37f - 48, 180, 140, 110, Accent, TextAnchor.MiddleCenter);
-            Label(_countdown.transform, "GET READY", _width * 0.5f - 120, _height * 0.37f + 96, 240, 25, 13, White, TextAnchor.MiddleCenter);
+            var light = Shape(_countdown.transform, "Countdown lens", _width * .5f - 61, _height * .39f - 61,
+                122, 122, RacingHudGraphic.Shape.Circle, PanelColor);
+            light.strokeWidth = 3f;
+            light.borderColor = Accent;
+            _countdownText = Label(light.transform, "3", 0, 3, 122, 83, 64, Accent, TextAnchor.MiddleCenter);
+            Label(light.transform, "GET READY", 0, 80, 122, 21, 12, White, TextAnchor.MiddleCenter);
             _pause = Group(_safe, "Pause menu");
             BuildPause(_pause.transform);
             _results = Group(_safe, "Run results");
@@ -338,11 +342,13 @@ namespace CarCrash
             _gas = HoldButton(controls, "Accelerator pedal", "Gas", pedalX + (controlWidth + gap) * 2, controlY, controlWidth, controlHeight, Primary, 18);
             _gas.GetComponentInChildren<Text>().color = Ink;
             _gas.activeColor = CoastalHudTheme.Amber;
-            var nitro = IconAction(controls, "Nitro boost", "Nitro", RacingHudGraphic.Symbol.Bolt, speedX, cardY - 52, cardWidth, 44, _session.ActivateBoost);
+            var nitroHeight = Mathf.Max(44, Units(40));
+            var nitroWidth = _portrait ? Mathf.Min(105f, cardWidth) : cardWidth;
+            var nitro = IconAction(controls, "Nitro boost", "Nitro", RacingHudGraphic.Symbol.Bolt, right - nitroWidth, cardY - nitroHeight - 8, nitroWidth, nitroHeight, _session.ActivateBoost);
             _boostButton = nitro.targetGraphic;
             _boostLabel = FitLine(nitro.GetComponentInChildren<Text>(), 11);
             _boostLabel.rectTransform.anchoredPosition += new Vector2(0, 3);
-            _boostFill = Meter(nitro.transform, "Nitro charge", 12, 34, cardWidth - 24, 3, CoastalHudTheme.Amber);
+            _boostFill = Meter(nitro.transform, "Nitro charge", 12, nitroHeight - 9, nitroWidth - 24, 3, CoastalHudTheme.Amber);
             if (!_portrait && !mobile)
                 Label(controls, "W  Drive     A / D  Steer     Q  Reverse     M  Map     P  Pause", _width * .5f - 310, _height - 23, 620, 20, 12, Muted, TextAnchor.MiddleCenter);
 
@@ -352,6 +358,8 @@ namespace CarCrash
             _eventLabel = FitLine(Label(_eventBacking.transform, "", 12, 0, eventWidth - 24, 36, 15, White, TextAnchor.MiddleCenter), 11);
             var impactRoot = Group(root, "Impact feedback");
             _impact = impactRoot.AddComponent<CanvasGroup>();
+            _impact.alpha = 0;
+            _eventBacking.SetActive(false);
             var impactY = _portrait ? 225f : 78f;
             var impactWidth = Mathf.Min(254f, _width - 40);
             if (!_portrait)
@@ -630,7 +638,7 @@ namespace CarCrash
             var active = course == null && streak.Count(Time.time) > 0;
             _streakFill.parent.gameObject.SetActive(active);
             if (active) SetFill(_streakFill, streak.Remaining(Time.time));
-            SetText(_hits, _session.IsTrial ? "Cleared" : active ? $"{streak.Count(Time.time)} streak" : $"{hits} hits");
+            SetText(_hits, _session.IsTrial ? "Cleared" : active ? $"Streak {streak.Count(Time.time)}" : $"{hits} hits");
             SetText(_combo, _session.IsTrial ? "RACE" : active ? $"{streak.Multiplier(Time.time):0.##}x" : "PTS");
             if (_session.IsTrial) SetText(_score, $"{course.PassedCheckpoints}/{course.CheckpointCount}");
             SetText(_scoreCaption, _session.IsTrial ? "Checkpoints" : "Score");
@@ -642,7 +650,8 @@ namespace CarCrash
             SetText(_speed, Mathf.RoundToInt(_displaySpeed).ToString("0"));
             SetText(_gear, car.Reversing ? "R" : car.SpeedKmh < 1f ? "N" : Mathf.Clamp(Mathf.FloorToInt(car.SpeedKmh / 38f) + 1, 1, 6).ToString());
             SetText(_cameraLabel, _portrait&&_width<450 ? "View" : _session.CameraRig.View.ToString());
-            SetText(_boostLabel, car.BoostActive ? "Active" : car.BoostCharge >= 0.35f ? $"Nitro {car.BoostCharge * 100f:0}%" : "Charging");
+            SetText(_boostLabel, _portrait || Units(16) > 18 ? "Nitro" :
+                car.BoostActive ? "Active" : car.BoostCharge >= 0.35f ? $"Nitro {car.BoostCharge * 100f:0}%" : "Charging");
             SetText(_integrity, $"Body {100f - score.Damage:0}%");
             SetFill(_boostFill, car.BoostCharge);
             SetFill(_damageFill, 1f - score.Damage / 100f);
@@ -656,7 +665,8 @@ namespace CarCrash
             _atmosphere.SetVerticesDirty();
             _boostButton.color = car.BoostActive ? new Color(.52f,.24f,.13f,.98f) : TileColor;
             var recoveryHint = Application.isMobilePlatform ? "Need a hand? Tap Unstuck" : "Need a hand? Unstuck / R";
-            var hint = _session.RecoverySuggested ? recoveryHint : _session.DrivingDemoActive ? _session.DrivingDemoHint
+            var hint = _session.Phase != CarCrashHudInput.RunPhase.Driving ? "" :
+                _session.RecoverySuggested ? recoveryHint : _session.DrivingDemoActive ? _session.DrivingDemoHint
                 : course != null ? course.Hint(car.transform)
                 : !string.IsNullOrEmpty(_session.Navigation.Hint) ? TitleCase(_session.Navigation.Hint)
                 : active && streak.Count(Time.time) == 1 ? "Hit again within 5 seconds for a bonus"
@@ -689,7 +699,7 @@ namespace CarCrash
             {
                 SetText(_countdownText, Mathf.Max(1, Mathf.CeilToInt(_session.CountdownRemaining)).ToString());
                 var fraction = Mathf.Repeat(_session.CountdownRemaining, 1f);
-                _countdownText.transform.localScale = Vector3.one * (1f + fraction * 0.12f);
+                _countdownText.transform.parent.localScale = Vector3.one * (1f + fraction * 0.07f);
             }
         }
 

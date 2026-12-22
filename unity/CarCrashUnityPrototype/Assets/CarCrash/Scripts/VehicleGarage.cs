@@ -37,7 +37,7 @@ namespace CarCrash
         public Transform visualRoot;
         public int SelectedIndex { get; private set; }
         public GarageVehicle Current => vehicles.Length > 0 ? vehicles[SelectedIndex] : null;
-        private readonly int[] _upgrades = new int[(int)GarageUpgrade.WindowTint + 1];
+        private readonly int[] _upgrades = new int[(int)GarageUpgrade.Livery + 1];
         private GarageUpgradeVisuals _upgradeVisuals;
         private HeadlightProfile Lamp => GarageCustomization.Lamps[GetUpgrade(GarageUpgrade.Headlights)];
 

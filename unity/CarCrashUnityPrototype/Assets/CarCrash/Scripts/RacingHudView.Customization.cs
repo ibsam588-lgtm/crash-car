@@ -9,8 +9,8 @@ namespace CarCrash
         private static readonly GarageUpgrade[][] UpgradeGroups =
         {
             new[] { GarageUpgrade.Wheels, GarageUpgrade.RimFinish, GarageUpgrade.Sidewalls },
-            new[] { GarageUpgrade.Headlights, GarageUpgrade.AuxiliaryLights },
-            new[] { GarageUpgrade.PaintFinish, GarageUpgrade.BodyKit, GarageUpgrade.WindowTint }
+            new[] { GarageUpgrade.Headlights, GarageUpgrade.AuxiliaryLights, GarageUpgrade.WindowTint },
+            new[] { GarageUpgrade.PaintFinish, GarageUpgrade.BodyKit, GarageUpgrade.Livery }
         };
 
         private GameObject _garageStockView, _garageCustomizationView;

@@ -8,10 +8,13 @@ namespace CarCrash
         private const int Segments = 12;
         private float _progress;
 
-        public void SetValue(float value)
+        private float? _pin;
+
+        public void SetValue(float value, float? pinned)
         {
             var progress = Mathf.Clamp01(value);
-            if (Mathf.Approximately(progress, _progress)) return;
+            if (Mathf.Approximately(progress, _progress) && pinned == _pin) return;
+            _pin = pinned;
             _progress = progress;
             SetVerticesDirty();
         }
@@ -29,6 +32,14 @@ namespace CarCrash
                 AddSegment(mesh, left, width, rect, track);
                 var fill = Mathf.Clamp01(_progress * Segments - i);
                 if (fill > 0f) AddSegment(mesh, left, width * fill, rect, color);
+            }
+            if (_pin.HasValue)
+            {
+                var x = rect.xMin + Mathf.Clamp01(_pin.Value) * rect.width;
+                rect.yMin -= 3;
+                rect.yMax += 3;
+                AddSegment(mesh, x - 3f, 6f, rect, CoastalHudTheme.Ink);
+                AddSegment(mesh, x - 1.5f, 3f, rect, Color.white);
             }
         }
 

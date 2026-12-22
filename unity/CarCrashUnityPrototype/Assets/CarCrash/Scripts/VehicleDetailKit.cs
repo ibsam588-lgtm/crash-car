@@ -62,26 +62,28 @@ namespace CarCrash
                 return;
             }
 
-            var tail = lampBounds ?? new Bounds(new Vector3(0, spec.id == "monster" ? 1.85f : spec.size.y * .43f, rear),
-                new Vector3(spec.size.x * .76f, .23f, .04f));
             var black = Paint("Textured lamp gasket", new Color(.038f,.044f,.048f), .25f, .31f);
             var clear = Paint("Clear reverse lamp lens", new Color(.35f,.39f,.41f), .18f, .76f, Color.black);
-            var plate = Paint("Number plate enamel", new Color(.63f,.64f,.60f), .07f, .57f);
             var metal = Paint("Satin fittings", new Color(.29f,.34f,.37f), .72f, .51f);
-            var reverseY = Mathf.Max(.37f, tail.center.y - .03f);
-            var reverseZ = tail.min.z - .02f;
-            var reverseX = Mathf.Max(.34f, tail.extents.x - .16f);
-            foreach (var side in new[] {-1f, 1f})
+            if (spec.premium) FitFrontAirDam(spec.id, black, metal);
+            if (!FitRear(spec, black, clear, metal))
             {
-                var point = new Vector3(side * reverseX, reverseY, reverseZ);
-                Part("Reverse lamp surround", point, new Vector3(.20f,.096f,.037f), black);
-                _reverse.Add(Part("Reverse lamp lens", point + Vector3.back * .023f, new Vector3(.15f,.064f,.015f), clear));
+                var tail = lampBounds ?? new Bounds(new Vector3(0, spec.size.y * .43f, rear),
+                    new Vector3(spec.size.x * .76f, .23f, .04f));
+                foreach (var side in new[] {-1f, 1f})
+                {
+                    var point = new Vector3(side * Mathf.Max(.34f, tail.extents.x - .16f),
+                        Mathf.Max(.37f, tail.center.y - .03f), tail.min.z - .02f);
+                    Part("Reverse lamp surround", point, new Vector3(.20f,.096f,.037f), black);
+                    _reverse.Add(Part("Reverse lamp lens", point + Vector3.back * .023f, new Vector3(.15f,.064f,.015f), clear));
+                }
             }
 
-            if (spec.id is "hauler" or "monster")
+            if (spec.id == "hauler")
             {
-                var y = spec.id == "hauler" ? .73f : 1.62f;
-                var z = Mathf.Min(rear, tail.min.z) - .028f;
+                var plate = Paint("Number plate enamel", new Color(.63f,.64f,.60f), .07f, .57f);
+                const float y = .73f;
+                var z = Mathf.Min(rear, lampBounds?.min.z ?? rear) - .028f;
                 Part("Recessed licence plate surround", new Vector3(0,y,z), new Vector3(.52f,.20f,.045f), black);
                 Part("Pressed licence plate", new Vector3(0,y,z-.028f), new Vector3(.448f,.148f,.012f), plate);
                 Letter("EL 04 39", new Vector3(0,y,z-.04f), .108f, new Color(.075f,.096f,.11f));

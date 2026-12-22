@@ -18,7 +18,7 @@ namespace CarCrash
             var w = _width - pad * 2;
             var right = _width - pad;
             var headerY = _portrait ? 14f : 20f;
-            var settingsWidth = Mathf.Min(110, (w - 20f) / 3f);
+            var settingsWidth = Mathf.Min(Mathf.Max(110, Units(81)), (w - 20f) / 3f);
             var cycle = ActionButton(root, "Cycle lighting", "", _portrait ? pad : right - 3 * settingsWidth - 16,
                 headerY, settingsWidth, 44, CycleLighting, PanelColor, White, 14);
             _sunIcon = Shape(cycle.transform, "Time of day", 10, 11, 22, 22, RacingHudGraphic.Shape.Icon, CoastalHudTheme.Amber);

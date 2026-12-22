@@ -95,7 +95,11 @@ namespace CarCrash
                 tire.distance = tire.strength = 0f;
                 return;
             }
-            if (delta.sqrMagnitude < .36f && stress >= .06f) return;
+            if (delta.sqrMagnitude < .36f)
+            {
+                if (stress < .06f) tire = default;
+                return;
+            }
             var edge = Vector3.Cross(hit.normal, delta).normalized * Mathf.Clamp(wheel.radius * .37f, .095f, .31f);
             if (tire.edge == Vector3.zero) tire.edge = edge;
             if (Vector3.Dot(tire.edge, edge) < 0f) edge = -edge;

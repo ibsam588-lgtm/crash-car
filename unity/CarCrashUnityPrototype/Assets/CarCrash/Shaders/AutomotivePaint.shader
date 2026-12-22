@@ -36,9 +36,27 @@ Shader "CarCrash/AutomotivePaint"
             {
                 float3 origin = mul(unity_ObjectToWorld, float4(_LiveryOrigin.xyz, 1)).xyz;
                 float3 side = normalize(mul((float3x3)unity_ObjectToWorld, _LiverySide.xyz));
-                half lane = abs(dot(IN.worldPos - origin, side));
-                half stripe = smoothstep(.061, .066, lane) * (1 - smoothstep(.129, .134, lane));
-                pigment = lerp(pigment, half3(.024,.035,.043), stripe);
+                float x = dot(IN.worldPos - origin, side);
+                half edge = clamp(fwidth(x) * .55, .003, .036);
+                half lane = abs(x);
+                half style = _LiveryOrigin.w;
+                half3 carbon = half3(.012,.021,.032);
+                half3 cream = half3(.97,.91,.75);
+                // Car-space distances keep designs continuous between body panels.
+                if (style < 2.5)
+                {
+                    half stripe = 1 - smoothstep(-edge, edge, abs(lane - (style < 1.5 ? .098 : .116)) - (style < 1.5 ? .035 : .079));
+                    pigment = lerp(pigment, style < 1.5 ? carbon : cream, stripe);
+                }
+                else
+                {
+                    half offset = style < 3.5 ? lane : abs(x - .33);
+                    half band = 1 - smoothstep(-edge, edge, offset - .111);
+                    half pin = 1 - smoothstep(-edge, edge, abs(offset - .151) - .012);
+                    half3 accent = style < 4.5 ? half3(.99,.118,.046) : half3(.055,.78,.57);
+                    pigment = lerp(pigment, style < 3.5 ? carbon : accent, band);
+                    pigment = lerp(pigment, style < 3.5 ? accent : cream, pin);
+                }
             }
             half abrasion = 0;
             if (_ImpactMark.w > .01)

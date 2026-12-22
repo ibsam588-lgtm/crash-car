@@ -12,6 +12,8 @@ namespace CarCrash
         private const float WallDistance = 24f;
 
         private readonly List<Material> _materials = new();
+        private Transform _contact;
+        private Material _contactMaterial;
         private Rigidbody _vehicleBody;
         private ArcadeVehicleController _controller;
         private bool _settleOnPlatform;
@@ -42,6 +44,17 @@ namespace CarCrash
         internal void PlaceVehicle(GarageVehicle vehicle)
         {
             if (_vehicleBody == null) return;
+            if (_contact != null && vehicle?.wheelCenters?.Length == 4)
+            {
+                _contact.localScale = new Vector3(vehicle.size.x + 1.6f, vehicle.size.z + 1.6f, 1f);
+                _contactMaterial.SetVector("_Footprint", new Vector4(vehicle.size.x * .5f, vehicle.size.z * .5f,
+                    vehicle.wheelRadius, vehicle.id == "monster" ? .4f : .76f));
+                for (var i = 0; i < 4; i++)
+                {
+                    var wheel = vehicle.wheelCenters[i];
+                    _contactMaterial.SetVector("_Hub" + i, new Vector4(wheel.x, wheel.z, 0, 0));
+                }
+            }
             var tireBottom = 0f;
             if (vehicle?.wheelCenters != null)
             {
@@ -116,6 +129,15 @@ namespace CarCrash
             Cylinder("Turntable edge", -.096f, 11.75f, .070f, dark);
             Cylinder("Machined trim", -.052f, 11.66f, .033f, brass);
             Cylinder("Vehicle platform", -.033f, 11.48f, .033f, pad, true);
+            var contactShader = Resources.Load<Shader>("ShowroomContact");
+            if (contactShader != null && contactShader.isSupported)
+            {
+                _contactMaterial = new Material(contactShader) { name = "Showroom contact shade" };
+                _materials.Add(_contactMaterial);
+                _contact = Piece(PrimitiveType.Quad, transform, "Tire contact shade", Vector3.up * .012f,
+                    Vector3.one, _contactMaterial, false);
+                _contact.localRotation = Quaternion.Euler(90, 0, 0);
+            }
             for (var angle = 0; angle < 360; angle += 30)
             {
                 var rotation = Quaternion.Euler(0f, angle, 0f);

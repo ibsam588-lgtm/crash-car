@@ -449,7 +449,8 @@ namespace CarCrash
             var options = GarageCustomization.Options(Garage.Current.id, upgrade);
             if (options.Count < 2) return;
             var next = (Garage.GetUpgrade(upgrade) + (direction < 0 ? -1 : 1) + options.Count) % options.Count;
-            if (Garage.SetUpgrade(upgrade, next) && upgrade == GarageUpgrade.PaintFinish) ApplyPaint(PaintIndex);
+            if (Garage.SetUpgrade(upgrade, next) && upgrade is GarageUpgrade.PaintFinish or GarageUpgrade.Livery)
+                ApplyPaint(PaintIndex);
         }
 
         private void RestoreVehiclePaint()
@@ -464,6 +465,9 @@ namespace CarCrash
         {
             PaintIndex = index;
             var finish = Garage?.GetUpgrade(GarageUpgrade.PaintFinish) ?? 0;
+            var livery = Garage?.GetUpgrade(GarageUpgrade.Livery) ?? 0;
+            // The earned gold finish retains its original stripe until a custom design is chosen.
+            var pattern = livery == 0 ? (index == PaintColors.Length - 1 ? 1 : 0) : livery + 1;
             // Per-material blocks preserve glass, lights, wheels and shared traffic materials.
             foreach (var renderer in vehicle.GetComponentsInChildren<Renderer>())
             {
@@ -487,7 +491,7 @@ namespace CarCrash
                     {
                         var origin = renderer.transform.InverseTransformPoint(vehicle.transform.position);
                         var side = renderer.transform.InverseTransformDirection(vehicle.transform.right);
-                        _paintBlock.SetVector("_LiveryOrigin", new Vector4(origin.x, origin.y, origin.z, index == PaintColors.Length - 1 ? 1f : 0f));
+                        _paintBlock.SetVector("_LiveryOrigin", new Vector4(origin.x, origin.y, origin.z, pattern));
                         _paintBlock.SetVector("_LiverySide", side);
                     }
                     renderer.SetPropertyBlock(_paintBlock, slot);
