@@ -7,17 +7,22 @@ namespace CarCrash
     [DefaultExecutionOrder(-1000)]
     public sealed class CityLightingRig : MonoBehaviour
     {
+        // Keep the original day/night save values when upgrading an existing installation.
+        public enum TimeOfDay { Day = 0, Night = 1, Sunset = 2 }
         public const string NightPreferenceKey = "CarCrash.NightMode";
-        public static bool NightEnabled => PlayerPrefs.GetInt(NightPreferenceKey, 0) != 0;
+        public static TimeOfDay CurrentTime => (TimeOfDay)PlayerPrefs.GetInt(NightPreferenceKey, 0);
+        public static bool NightEnabled => CurrentTime == TimeOfDay.Night;
+        private static readonly Quaternion SunsetRotation = Quaternion.Euler(9.5f, -176f, 0f);
         private const int StreetLightCount = 3;
         private const float StreetLightReach = 54f;
 
         private static CityLightingRig _active;
-        private readonly List<(Light light, Color color, float intensity)> _dayLights = new();
-        private Material _daySky, _nightSky;
+        private readonly List<(Light light, Color color, float intensity, Quaternion rotation)> _dayLights = new();
+        private Material _daySky, _nightSky, _sunsetSky;
+        private Texture2D _cloudNoise;
         private Color _dayFog;
         private float _dayDensity, _dayReflection;
-        private SphericalHarmonicsL2 _dayAmbient, _nightAmbient;
+        private SphericalHarmonicsL2 _dayAmbient, _nightAmbient, _sunsetAmbient;
         private ArcadeVehicleController _vehicle;
         private VehicleGarage _garage;
         private readonly Light[] _headlights = new Light[2];
@@ -27,12 +32,14 @@ namespace CarCrash
         private readonly List<BreakableCityProp> _streetFixtures = new();
         private float _nextStreetLightUpdate;
 
-        public static void SetNightEnabled(bool enabled)
+        public static void SetNightEnabled(bool enabled) => SetTimeOfDay(enabled ? TimeOfDay.Night : TimeOfDay.Day);
+
+        public static void SetTimeOfDay(TimeOfDay time)
         {
-            if (NightEnabled == enabled) return;
-            PlayerPrefs.SetInt(NightPreferenceKey, enabled ? 1 : 0);
+            if (CurrentTime == time) return;
+            PlayerPrefs.SetInt(NightPreferenceKey, (int)time);
             PlayerPrefs.Save();
-            if (_active != null) _active.Apply(enabled);
+            if (_active != null) _active.Apply(time);
         }
 
         private void OnEnable()
@@ -46,11 +53,15 @@ namespace CarCrash
             _dayReflection = RenderSettings.reflectionIntensity;
             _dayLights.Clear();
             foreach (var light in FindObjectsByType<Light>(FindObjectsSortMode.None))
-                if (light.type == LightType.Directional) _dayLights.Add((light, light.color, light.intensity));
+                if (light.type == LightType.Directional)
+                    _dayLights.Add((light, light.color, light.intensity, light.transform.rotation));
 
             _dayAmbient = new SphericalHarmonicsL2();
             _dayAmbient.AddAmbientLight(new Color(.29f, .33f, .40f));
             _dayAmbient.AddDirectionalLight(Vector3.up, new Color(.51f, .60f, .73f), .32f);
+            _sunsetAmbient = new SphericalHarmonicsL2();
+            _sunsetAmbient.AddAmbientLight(new Color(.285f, .264f, .33f));
+            _sunsetAmbient.AddDirectionalLight(Vector3.up, new Color(.54f, .62f, .94f), .36f);
             _nightAmbient = new SphericalHarmonicsL2();
             _nightAmbient.AddAmbientLight(new Color(.235f, .255f, .32f));
             _nightAmbient.AddDirectionalLight(Vector3.up, new Color(.55f, .63f, .82f), .38f);
@@ -62,7 +73,31 @@ namespace CarCrash
                 _nightSky = new Material(_daySky) { name = "Elysian night sky fallback" };
                 _nightSky.SetFloat("_Exposure", _daySky.GetFloat("_Exposure") * .24f);
             }
-            Apply(NightEnabled);
+            Apply(CurrentTime);
+        }
+
+        private Material SunsetSky()
+        {
+            if (_sunsetSky != null) return _sunsetSky;
+            var shader = Resources.Load<Shader>("ElysianSunsetSky");
+            if (shader == null || !shader.isSupported) return _daySky;
+
+            // One small, repeatable mip chain for the cloud layers. Keep gameplay RNG independent.
+            const int side = 64;
+            var noise = new System.Random(8821);
+            var pixels = new Color32[side * side];
+            for (var i = 0; i < pixels.Length; i++)
+                pixels[i] = new Color32((byte)noise.Next(256), (byte)noise.Next(256), (byte)noise.Next(256), 255);
+            _cloudNoise = new Texture2D(side, side, TextureFormat.RGBA32, true, true)
+            {
+                name = "Coastal cloud layers", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear
+            };
+            _cloudNoise.SetPixels32(pixels);
+            _cloudNoise.Apply(true, true);
+            _sunsetSky = new Material(shader) { name = "Elysian sunset sky" };
+            _sunsetSky.SetTexture("_CloudNoise", _cloudNoise);
+            _sunsetSky.SetVector("_SunDirection", SunsetRotation * Vector3.back);
+            return _sunsetSky;
         }
 
         private void Start()
@@ -181,19 +216,25 @@ namespace CarCrash
             }
         }
 
-        private void Apply(bool night)
+        private void Apply(TimeOfDay time)
         {
+            var night = time == TimeOfDay.Night;
+            var sunset = time == TimeOfDay.Sunset;
             RenderSettings.ambientMode = AmbientMode.Custom;
-            RenderSettings.ambientProbe = night ? _nightAmbient : _dayAmbient;
-            RenderSettings.skybox = night && _nightSky != null ? _nightSky : _daySky;
-            RenderSettings.fogColor = night ? new Color(.128f, .174f, .252f) : _dayFog;
-            RenderSettings.fogDensity = night ? .0037f : _dayDensity;
-            RenderSettings.reflectionIntensity = night ? _dayReflection * .57f : _dayReflection;
+            RenderSettings.ambientProbe = sunset ? _sunsetAmbient : night ? _nightAmbient : _dayAmbient;
+            RenderSettings.skybox = sunset ? SunsetSky() : night && _nightSky != null ? _nightSky : _daySky;
+            RenderSettings.fogColor = sunset ? new Color(.79f, .56f, .49f) : night ? new Color(.128f, .174f, .252f) : _dayFog;
+            RenderSettings.fogDensity = sunset ? .0042f : night ? .0037f : _dayDensity;
+            RenderSettings.reflectionIntensity = _dayReflection * (sunset ? .84f : night ? .57f : 1f);
+            Shader.SetGlobalFloat("_ElysianWindowLights", sunset ? .55f : night ? 1f : 0f);
             foreach (var state in _dayLights)
             {
                 if (state.light == null) continue;
-                state.light.color = night ? new Color(.73f, .81f, 1f) : state.color;
-                state.light.intensity = night ? state.intensity * .44f : state.intensity;
+                var sun = state.light == RenderSettings.sun;
+                state.light.transform.rotation = sunset && sun ? SunsetRotation : state.rotation;
+                state.light.color = sunset ? (sun ? new Color(1f, .76f, .52f) : new Color(.59f, .74f, 1f))
+                    : night ? new Color(.73f, .81f, 1f) : state.color;
+                state.light.intensity = state.intensity * (sunset ? (sun ? 1.16f : 1.6f) : night ? .44f : 1f);
             }
             SetNightLights(night);
         }
@@ -214,7 +255,7 @@ namespace CarCrash
         {
             if (_active == this)
             {
-                Apply(false);
+                Apply(TimeOfDay.Day);
                 _active = null;
             }
         }
@@ -222,6 +263,8 @@ namespace CarCrash
         private void OnDestroy()
         {
             if (_nightSky != null) Destroy(_nightSky);
+            if (_sunsetSky != null) Destroy(_sunsetSky);
+            if (_cloudNoise != null) Destroy(_cloudNoise);
             foreach (var beam in _headlights) if (beam != null) Destroy(beam.gameObject);
         }
     }

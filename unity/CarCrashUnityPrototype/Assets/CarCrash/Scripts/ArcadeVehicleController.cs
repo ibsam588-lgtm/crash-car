@@ -133,6 +133,7 @@ namespace CarCrash
 
         public void ResetForRelaunch(float delaySeconds = 1.15f)
         {
+            GetComponent<VehicleImpactEffects>()?.ResetTireTrails();
             transform.SetPositionAndRotation(_spawnPosition, _spawnRotation);
             _body.position = _spawnPosition;
             _body.rotation = _spawnRotation;

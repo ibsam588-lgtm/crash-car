@@ -142,7 +142,11 @@ namespace CarCrashEditor
                         darkMode.onClick.Invoke();
                         Check(CityLightingRig.NightEnabled != wasNight && PlayerPrefs.GetInt(CityLightingRig.NightPreferenceKey) == (wasNight ? 0 : 1),
                             "Dark mode switches city lighting and saves the setting");
-                        darkMode.onClick.Invoke();
+                        GameObject.Find("Sunset setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Sunset &&
+                            RenderSettings.skybox.shader.name == "CarCrash/ElysianSunsetSky", "Sunset selects the warm coastal sky");
+                        GameObject.Find("Day setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Day, "Daylight can be restored after sunset");
                         _session.Hud.SendMessage("RebuildLayout");
                         Check(_session.Hud.SettingsVisible &&
                             GameObject.Find("Motion steering setting").GetComponent<UnityEngine.UI.Button>().interactable == _session.MotionSteeringAvailable,
@@ -325,6 +329,14 @@ namespace CarCrashEditor
                         Check(_session.CameraRig.View != view, "Camera control changes the live driving view");
                         var target = Object.FindFirstObjectByType<TrafficImpactTarget>();
                         var panelsBeforeBump = AttachedDamageParts();
+                        var streak = new SmashStreak();
+                        Check(streak.AddHit(0f, 100) == 100 && streak.AddHit(4.99f, 100) == 125 && streak.Count(5f) == 2,
+                            "Free Drive rewards successive hits within five seconds");
+                        for (var i = 0; i < 12; ++i) streak.AddHit(6f, 100);
+                        Check(streak.Multiplier(6f) == 3f && streak.AddHit(6f, 100) == 300 && streak.Longest == 15,
+                            "Long streaks count every hit while the points bonus caps at triple");
+                        Check(streak.Remaining(11f) == 0 && streak.AddHit(11f, 100) == 100 && streak.Longest == 15 &&
+                            streak.Count(11f) == 1 && streak.BonusPoints > 0, "Streaks expire without losing banked points or records");
                         var hitsBeforeBump = _session.scoring.Hits;
                         _session.scoring.RegisterTrafficImpact(target, _session.vehicle.transform.position,
                             Vector3.forward * 12.5f, 45f, 0);

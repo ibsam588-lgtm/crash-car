@@ -8,7 +8,8 @@ namespace CarCrash
     {
         private GameObject _settings;
         private Button _motionSetting, _centerSetting, _demoSetting;
-        private Text _motionState, _effectsState, _nightState, _demoState, _settingsHint;
+        private Text _motionState, _effectsState, _demoState, _settingsHint;
+        private readonly (Graphic tile, Text label, Graphic icon)[] _lightingOptions = new (Graphic, Text, Graphic)[3];
 #if !UNITY_IOS || UNITY_EDITOR
         private Text _musicState;
 #endif
@@ -100,11 +101,7 @@ namespace CarCrash
                 _session.Soundtrack.SetEffectsEnabled(!_session.Soundtrack.EffectsEnabled);
                 RefreshSettings();
             },out _effectsState);
-            Option(4,"Dark mode setting","Dark mode",() =>
-            {
-                CityLightingRig.SetNightEnabled(!CityLightingRig.NightEnabled);
-                RefreshSettings();
-            },out _nightState);
+            BuildLightingOptions(optionsRoot, pad, optionsY + 4 / columns * (rowHeight + gap), columnWidth, rowHeight);
             _demoSetting = Option(5,"Replay driving demo","Driving demo",() =>
             {
                 ShowSettings(false);
@@ -131,6 +128,50 @@ namespace CarCrash
                 () => Application.OpenURL("https://corsairlabs.com/crash-car-elysian-privacy-policy"), TileColor, White);
             ActionButton(panel.transform, "Close settings", "Done", pad + privacyButtonWidth + gap, footerButtonY, footerButtonsWidth - privacyButtonWidth, doneHeight,
                 () => ShowSettings(false), Primary, Ink);
+        }
+
+        private void BuildLightingOptions(Transform parent, float x, float y, float width, float height)
+        {
+            const float gap = 6f;
+            var cell = (width - 2f * gap) / 3f;
+            void Preset(int index, string name, string title, CityLightingRig.TimeOfDay time, RacingHudGraphic.Symbol symbol)
+            {
+                var button = ActionButton(parent, name, title, x + index * (cell + gap), y, cell, height,
+                    () => { CityLightingRig.SetTimeOfDay(time); RefreshSettings(); }, TileColor, White);
+                var label = button.GetComponentInChildren<Text>();
+                var textHeight = label.fontSize * 1.25f;
+                var size = Mathf.Min(23f, height - textHeight - 10f);
+                var top = (height - textHeight - size - 2f) * .5f;
+                var icon = Shape(button.transform, title + " icon", (cell - size) * .5f, top,
+                    size, size, RacingHudGraphic.Shape.Icon, Accent);
+                icon.symbol = symbol;
+                label.rectTransform.anchoredPosition = new Vector2(0, -(top + size + 2f));
+                label.rectTransform.sizeDelta = new Vector2(cell, textHeight);
+                _lightingOptions[(int)time] = (button.targetGraphic, label, icon);
+            }
+
+            Preset(0, "Day setting", "Day", CityLightingRig.TimeOfDay.Day, RacingHudGraphic.Symbol.Day);
+            Preset(1, "Sunset setting", "Sunset", CityLightingRig.TimeOfDay.Sunset, RacingHudGraphic.Symbol.Sunset);
+            Preset(2, "Dark mode setting", "Night", CityLightingRig.TimeOfDay.Night, RacingHudGraphic.Symbol.Night);
+        }
+
+        private void RefreshLightingOptions()
+        {
+            var current = CityLightingRig.CurrentTime;
+            for (var i = 0; i < _lightingOptions.Length; i++)
+            {
+                var option = _lightingOptions[i];
+                var selected = i == (int)current;
+                Color tint = (CityLightingRig.TimeOfDay)i switch
+                {
+                    CityLightingRig.TimeOfDay.Sunset => CoastalHudTheme.Amber,
+                    CityLightingRig.TimeOfDay.Night => new Color32(162, 190, 255, 255),
+                    _ => Accent
+                };
+                option.tile.color = selected ? tint : TileColor;
+                option.label.color = selected ? Ink : White;
+                option.icon.color = selected ? Ink : tint;
+            }
         }
 
         private Button SettingsOption(Transform parent, string name, string title, float x, float y, float width, float height,
@@ -161,7 +202,7 @@ namespace CarCrash
             SetText(_musicState, _session.Soundtrack.MusicEnabled ? "On" : "Off");
 #endif
             SetText(_effectsState, _session.Soundtrack.EffectsEnabled ? "On" : "Off");
-            SetText(_nightState, CityLightingRig.NightEnabled ? "On" : "Off");
+            RefreshLightingOptions();
             SetText(_demoState, home ? "Replay" : "Home");
             SetText(_settingsHint, centering ? "Keep the phone steady while steering centers."
                 : motionEnabled ? "Hold the phone straight and tap Center tilt. The arrow buttons still steer."

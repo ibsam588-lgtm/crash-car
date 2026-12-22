@@ -141,7 +141,23 @@ namespace CarCrashEditor
                         Check(_drive.reverseHeading>5f,"Reverse steering changes the real heading: "+_drive.vehicle+" heading="+_drive.reverseHeading);
                         _session.Hud.ReleaseControls(); _index++;
                         if(_index<_session.Garage.vehicles.Length){_stage=1;break;}
-                        _session.Garage.Select(0); _next=EditorApplication.timeSinceStartup+.5; _stage=8; break;
+                        _session.Garage.Select(0); _next=EditorApplication.timeSinceStartup+.8; _stage=20; break;
+                    case 20:
+                        Check(!_session.vehicle.GetComponent<VehicleImpactEffects>().TireTracksActive,
+                            "A fresh garage selection has no tire trails");
+                        _session.vehicle.GetComponent<Rigidbody>().linearVelocity = Vector3.forward * (80f / 3.6f);
+                        Hold("Brake pedal", true, 104);
+                        _next=EditorApplication.timeSinceStartup+.45; _stage=21; break;
+                    case 21:
+                        var tires = _session.vehicle.GetComponent<VehicleImpactEffects>();
+                        var smoke = _session.vehicle.transform.Find("Tyre and engine smoke").GetComponent<ParticleSystem>();
+                        Check(tires.TireTracksActive && smoke.particleCount > 0,
+                            "Braking from 80 km/h on the real road lays tire tracks and emits smoke");
+                        _session.Hud.ReleaseControls();
+                        _session.vehicle.ResetForRelaunch(0f);
+                        Check(!tires.TireTracksActive && smoke.particleCount == 0,
+                            "Vehicle recovery clears tire tracks and smoke before repositioning");
+                        _next=EditorApplication.timeSinceStartup+.5; _stage=8; break;
                     case 8:
                         var vehicle=_session.vehicle;
                         vehicle.enabled=false;

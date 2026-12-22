@@ -37,7 +37,7 @@ namespace CarCrash
         private float _displaySpeed;
         private float _displayScore;
         private GameObject _home, _help, _briefing, _showroom, _race, _controls, _pause, _results, _missionResults, _countdown, _map, _missionMap;
-        private Text _timerCaption, _modeCaption, _scoreCaption;
+        private Text _modeCaption, _scoreCaption;
         private Text _score, _hits, _combo, _timer, _speed, _gear, _boostLabel, _integrity, _cameraLabel, _eventLabel;
         private Text _paintLabel, _countdownText, _impactTitle, _impactScore;
         private Text _vehicleName;
@@ -53,7 +53,7 @@ namespace CarCrash
         private RacingHudGraphic _dial, _radar, _atmosphere, _worldMap;
         private Text _mapStatus;
         private GameObject _eventBacking;
-        private RectTransform _boostFill, _damageFill, _rpmFill;
+        private RectTransform _boostFill, _damageFill, _streakFill;
         private Graphic _boostButton;
         private HudHoldButton _left, _right, _gas, _brake, _reverse;
         private readonly Graphic[] _swatches = new Graphic[CarCrashHudInput.PaintColors.Length];
@@ -93,6 +93,8 @@ namespace CarCrash
             if (_canvas != null && (_lastSize.x != Screen.width || _lastSize.y != Screen.height || _lastSafeArea != Screen.safeArea))
                 RebuildLayout();
             if (SettingsVisible) RefreshSettings();
+            if (_home.activeSelf && (_shownTime != CityLightingRig.CurrentTime || _homeDay != System.DateTime.UtcNow.Date))
+                RefreshHome();
             StepPremiumVideo();
             TickGarageRental();
         }
@@ -157,55 +159,6 @@ namespace CarCrash
             RefreshPaint();
             RefreshVehicle();
             RefreshPhase();
-        }
-
-        private void BuildHome(Transform root)
-        {
-            var pad = _portrait ? 20f : 44f;
-            var width = _width - pad * 2;
-            var guideWidth = Mathf.Min(144f, (width - 10f) * .5f);
-            var right = _width - pad;
-            ActionButton(root, "Home settings", "Settings", right - guideWidth, 23, guideWidth, 44,
-                () => ShowSettings(true), TileColor, White, 15);
-            ActionButton(root, "Home driving guide", "Controls", right - guideWidth * 2 - 10, 23, guideWidth, 44,
-                () => ShowHelp(true), TileColor, White, 15);
-
-            var logoWidth = _portrait ? Mathf.Min(width, 434f) : Mathf.Min(width * .49f, 536f);
-            var logoTop = _portrait ? Mathf.Max(100f, _height * .12f) : Mathf.Max(88f, _height * .15f);
-            PlaceLogo(root, "Coastal Circuit home logo", _portrait ? (_width - logoWidth) * .5f : pad, logoTop, logoWidth);
-
-            var dockHeight = _portrait ? 179f : _compactWide ? 111f : 139f;
-            var dockY = _height - dockHeight - (_portrait ? 27f : 39f);
-            var dock = Shape(root, "Home action dock", pad, dockY, width, dockHeight, RacingHudGraphic.Shape.Panel, PanelColor);
-            dock.cornerRadius = 19f;
-            if (_portrait)
-            {
-                var tileWidth = (width - 38f) * .5f;
-                IconAction(dock.transform, "Impact Run", "Impact Run", RacingHudGraphic.Symbol.Bolt,
-                    14, 14, tileWidth, 63, _session.StartImpactRun, true);
-                HomeCard(dock.transform, "Race mode", "Race", "Time trials", 24 + tileWidth, 14, tileWidth, 63,
-                    _session.StartTimeTrial, RacingHudGraphic.Symbol.Play);
-                HomeCard(dock.transform, "Free Drive", "Free Drive", "Smash for points", 14, 88, tileWidth, 76,
-                    _session.StartFreeDrive, RacingHudGraphic.Symbol.Map);
-                HomeCard(dock.transform, "Open garage", "Garage", "Customize your car", 24 + tileWidth, 88, tileWidth, 76,
-                    _session.OpenGarage, RacingHudGraphic.Symbol.Garage);
-            }
-            else
-            {
-                const float inset = 15, gap = 12;
-                var tileWidth = (width - inset * 2 - gap * 3) / 4f;
-                var tileHeight = dockHeight - inset * 2;
-                IconAction(dock.transform, "Impact Run", "Impact Run", RacingHudGraphic.Symbol.Bolt,
-                    inset, inset, tileWidth, tileHeight, _session.StartImpactRun, true);
-                HomeCard(dock.transform, "Race mode", "Race", "Time trials", inset + tileWidth + gap, inset,
-                    tileWidth, tileHeight, _session.StartTimeTrial, RacingHudGraphic.Symbol.Play);
-                HomeCard(dock.transform, "Free Drive", "Free Drive", "Smash for points", inset + (tileWidth + gap) * 2, inset,
-                    tileWidth, tileHeight, _session.StartFreeDrive, RacingHudGraphic.Symbol.Map);
-                HomeCard(dock.transform, "Open garage", "Garage", "Customize your car", inset + (tileWidth + gap) * 3, inset,
-                    tileWidth, tileHeight, _session.OpenGarage, RacingHudGraphic.Symbol.Garage);
-            }
-            if (!Application.isMobilePlatform)
-                Label(root, "Enter for Impact Run   /   G for garage", pad, _height - 27, width, 18, 12, Muted);
         }
 
         private void BuildBriefing(Transform root)
@@ -284,15 +237,6 @@ namespace CarCrash
             _coursePreview.SetVerticesDirty();
         }
 
-        private void HomeCard(Transform parent,string name,string title,string copy,float x,float y,float width,float height,UnityAction action,RacingHudGraphic.Symbol symbol)
-        {
-            var button=ActionButton(parent,name,"",x,y,width,height,action,TileColor,White);
-            var iconSize=_portrait ? 0 : 24f;
-            if(iconSize>0)Glyph(button.transform,symbol,17,18,iconSize,Accent);
-            Label(button.transform,title,17+iconSize+(iconSize>0 ? 10 : 0),_portrait ? 13 : 17,width-34-iconSize,25,PixelFont(17,16),White).font=_mediumFont;
-            Label(button.transform,copy,17,_portrait ? 43 : 56,width-34,22,12,Muted);
-        }
-
         private void BuildHelp(Transform root)
         {
             Dim(root);
@@ -306,7 +250,7 @@ namespace CarCrash
                     ? "W  Drive     A / D  Steer     Q  Reverse\nSpace  Brake     B  Nitro     C  Camera\nM  City map     R  Unstuck     P  Pause"
                     : "W / arrows     Accelerate\nA / D                Steer\nQ / Rev             Reverse\nSpace / Brake   Stop\nB                        Nitro\nC                        Camera\nM                       City map\nR                        Unstuck";
             Label(panel.transform,controls,28,_compactWide ? 138 : 146,w-56,_compactWide ? 100 : 250,PixelFont(16,14),White);
-            Label(panel.transform,"Reverse brakes first when you're moving forward.",28,h-139,w-56,55,13,Muted);
+            Label(panel.transform,"Free Drive • Chain hits within 5 seconds to earn up to 3x points.",28,h-139,w-56,55,13,Muted);
             ActionButton(panel.transform,"Close driving guide","Let's drive",26,h-72,w-52,48,()=>ShowHelp(false),Primary,Ink,16);
         }
 
@@ -327,19 +271,8 @@ namespace CarCrash
             var statusWidth = Mathf.Min(144f, available * .48f);
             var scoreWidth = Mathf.Min(148f, available - statusWidth);
             var status = Shape(root, "Drive status card", pad, top, statusWidth, headerHeight, RacingHudGraphic.Shape.Panel, PanelColor);
-            Label(status.transform, "ELYSIAN", 12, 8, statusWidth - 24, 20, 15, White).font = _mediumFont;
-            _modeCaption = Label(status.transform, "Free roam", 12, _portrait ? 29 : 42, statusWidth - 24, 20, 13, Muted);
-            if (_portrait)
-            {
-                _timerCaption = null;
-                _timer = Label(status.transform, "00:00", 12, 51, statusWidth - 24, 24, 18, White);
-            }
-            else
-            {
-                var session = Shape(root, "Session time card", pad + statusWidth + gap, top, 104, headerHeight, RacingHudGraphic.Shape.Panel, PanelColor);
-                _timerCaption = Label(session.transform, "Session", 12, 11, 80, 22, 12, Muted);
-                _timer = Label(session.transform, "00:00", 12, 35, 80, 30, 20, White);
-            }
+            _modeCaption = FitLine(Label(status.transform, "Free Drive", 12, 8, statusWidth - 24, 23, 15, Accent), 12);
+            _timer = FitLine(Label(status.transform, "00:00", 12, 31, statusWidth - 24, 39, 26, White), 16);
 
             var scoreX = right - pauseSize - gap - scoreWidth;
             var scoreCard = Shape(root, "Impact score card", scoreX, top, scoreWidth, headerHeight, RacingHudGraphic.Shape.Panel, PanelColor);
@@ -348,8 +281,10 @@ namespace CarCrash
             _score.resizeTextForBestFit = true;
             _score.resizeTextMinSize = 14;
             _score.resizeTextMaxSize = _score.fontSize;
-            _hits = Label(scoreCard.transform, "0 hits", 12, 58, scoreWidth * .60f - 12, 18, 12, Muted);
-            _combo = Label(scoreCard.transform, "x1.0", scoreWidth * .60f, 58, scoreWidth * .40f - 12, 18, 12, Accent, TextAnchor.MiddleRight);
+            _hits = FitLine(Label(scoreCard.transform, "0 hits", 12, 54, scoreWidth * .57f - 10, 18, 12, Muted), 10);
+            _combo = FitLine(Label(scoreCard.transform, "", scoreWidth * .57f, 54, scoreWidth * .43f - 10, 18, 13,
+                CoastalHudTheme.Amber, TextAnchor.MiddleRight), 10);
+            _streakFill = Meter(scoreCard.transform, "Streak time", 12, 74, scoreWidth - 24, 3, CoastalHudTheme.Amber);
             IconAction(root, "Pause", "", RacingHudGraphic.Symbol.Pause, right - pauseSize, top, pauseSize, pauseSize, _session.PauseRun);
 
             var actionsY = top + headerHeight + 10;
@@ -379,17 +314,13 @@ namespace CarCrash
             _damageFill = Meter(mapCard.transform, "Body integrity", 12, 115, cardWidth - 24, 3, Accent);
 
             var speedX = right - cardWidth;
-            _dial = Shape(root, "Digital driving instruments", speedX, cardY, cardWidth, cardHeight, RacingHudGraphic.Shape.Panel, PanelColor);
-            _speed = Label(_dial.transform, "0", 12, 5, cardWidth - 48, 46, _portrait ? 34 : 38, White);
-            _speed.resizeTextForBestFit = true;
-            _speed.resizeTextMinSize = 22;
-            _speed.resizeTextMaxSize = _speed.fontSize;
-            Label(_dial.transform, "km/h", 13, 54, 62, 18, 12, Muted);
-            var gear = Shape(_dial.transform, "Gear badge", cardWidth - 38, 14, 26, 26, RacingHudGraphic.Shape.Panel, SelectedColor);
-            _gear = Label(gear.transform, "N", 0, 0, 26, 26, 16, Accent, TextAnchor.MiddleCenter);
-            _rpmFill = Meter(_dial.transform, "Engine revs", 12, 78, cardWidth - 24, 3, Accent);
-            _boostLabel = Label(_dial.transform, "Nitro ready", 12, 90, cardWidth - 24, 17, 12, Muted);
-            _boostFill = Meter(_dial.transform, "Nitro charge", 12, 115, cardWidth - 24, 3, CoastalHudTheme.Amber);
+            var diameter = Mathf.Min(cardWidth, cardHeight);
+            _dial = Shape(root, "Digital driving instruments", right - diameter, cardY, diameter, diameter,
+                RacingHudGraphic.Shape.Gauge, PanelColor);
+            _speed = FitLine(Label(_dial.transform, "0", 20, diameter * .26f, diameter - 40, diameter * .36f, 37, White, TextAnchor.MiddleCenter), 20);
+            Label(_dial.transform, "km/h", 0, diameter * .59f, diameter, 17, 12, Muted, TextAnchor.MiddleCenter);
+            var gear = Shape(_dial.transform, "Gear badge", diameter * .5f - 13, diameter * .76f, 26, 24, RacingHudGraphic.Shape.Panel, SelectedColor);
+            _gear = Label(gear.transform, "N", 0, 0, 26, 24, 15, Accent, TextAnchor.MiddleCenter);
 
             _controls = Group(root, "Touch driving controls");
             var controls = _controls.transform;
@@ -404,19 +335,38 @@ namespace CarCrash
             Glyph(_right.transform, RacingHudGraphic.Symbol.ArrowRight, (controlWidth - 28) * .5f, (controlHeight - 28) * .5f, 28, White);
             _reverse = HoldButton(controls, "Reverse pedal", "Rev", pedalX, controlY, controlWidth, controlHeight, PanelColor, 16);
             _brake = HoldButton(controls, "Brake pedal", "Brake", pedalX + controlWidth + gap, controlY, controlWidth, controlHeight, PanelColor, 16);
-            _gas = HoldButton(controls, "Accelerator pedal", "Gas", pedalX + (controlWidth + gap) * 2, controlY, controlWidth, controlHeight, SelectedColor, 16);
-            _boostButton = IconAction(controls, "Nitro boost", "Nitro", RacingHudGraphic.Symbol.Bolt, speedX, cardY - 48, cardWidth, 40, _session.ActivateBoost).targetGraphic;
+            _gas = HoldButton(controls, "Accelerator pedal", "Gas", pedalX + (controlWidth + gap) * 2, controlY, controlWidth, controlHeight, Primary, 18);
+            _gas.GetComponentInChildren<Text>().color = Ink;
+            _gas.activeColor = CoastalHudTheme.Amber;
+            var nitro = IconAction(controls, "Nitro boost", "Nitro", RacingHudGraphic.Symbol.Bolt, speedX, cardY - 52, cardWidth, 44, _session.ActivateBoost);
+            _boostButton = nitro.targetGraphic;
+            _boostLabel = FitLine(nitro.GetComponentInChildren<Text>(), 11);
+            _boostLabel.rectTransform.anchoredPosition += new Vector2(0, 3);
+            _boostFill = Meter(nitro.transform, "Nitro charge", 12, 34, cardWidth - 24, 3, CoastalHudTheme.Amber);
             if (!_portrait && !mobile)
                 Label(controls, "W  Drive     A / D  Steer     Q  Reverse     M  Map     P  Pause", _width * .5f - 310, _height - 23, 620, 20, 12, Muted, TextAnchor.MiddleCenter);
 
             var eventWidth = Mathf.Min(_width - 2 * pad, 580);
             var eventY = actionsY + actionHeight + 10;
             _eventBacking = Shape(root, "Navigation hint background", (_width - eventWidth) * .5f, eventY, eventWidth, 36, RacingHudGraphic.Shape.Panel, PanelColor).gameObject;
-            _eventLabel = Label(_eventBacking.transform, "", 12, 0, eventWidth - 24, 36, 15, White, TextAnchor.MiddleCenter);
+            _eventLabel = FitLine(Label(_eventBacking.transform, "", 12, 0, eventWidth - 24, 36, 15, White, TextAnchor.MiddleCenter), 11);
             var impactRoot = Group(root, "Impact feedback");
             _impact = impactRoot.AddComponent<CanvasGroup>();
-            _impactTitle = Label(impactRoot.transform, "Impact", _width * .5f - 180, _portrait ? 300 : 190, 360, 35, 24, Accent, TextAnchor.MiddleCenter);
-            _impactScore = Label(impactRoot.transform, "+0", _width * .5f - 180, _portrait ? 340 : 230, 360, 45, 34, White, TextAnchor.MiddleCenter);
+            var impactY = _portrait ? 225f : 78f;
+            var impactWidth = Mathf.Min(254f, _width - 40);
+            if (!_portrait)
+            {
+                var navWidth = Mathf.Min(eventWidth, _width - 2 * (pad + statusWidth + pauseSize + 2 * gap));
+                var navRect = (RectTransform)_eventBacking.transform;
+                navRect.anchoredPosition = new Vector2((_width - navWidth) / 2, -top - 9);
+                navRect.sizeDelta = new Vector2(navWidth, 42);
+                _eventLabel.rectTransform.sizeDelta = new Vector2(navWidth - 24, 42);
+                impactWidth = Mathf.Min(impactWidth, navWidth);
+            }
+            var badge = Shape(impactRoot.transform, "Hit receipt", (_width - impactWidth) * .5f, impactY, impactWidth, 66, RacingHudGraphic.Shape.Panel, PanelColor);
+            badge.borderColor = CoastalHudTheme.Amber;
+            _impactTitle = FitLine(Label(badge.transform, "Impact", 8, 5, impactWidth - 16, 22, 15, Accent, TextAnchor.MiddleCenter), 11);
+            _impactScore = FitLine(Label(badge.transform, "+0", 8, 23, impactWidth - 16, 37, 26, White, TextAnchor.MiddleCenter), 15);
         }
 
         private void BuildPause(Transform root)
@@ -442,11 +392,12 @@ namespace CarCrash
             Dim(root);var w=Mathf.Min(_width-40,460);var h=_compactWide ? 444f : 510f;var sy=h/510f;
             var panel=Shape(root,"Results panel",(_width-w)*.5f,(_height-h)*.5f,w,h,RacingHudGraphic.Shape.Panel,PanelColor);
             Label(panel.transform,"Drive complete",26,27*sy,w-52,23,13,Accent).name="Result status";
-            Label(panel.transform,"That was a ride.",26,70*sy,w-52,45,32,White);
+            Label(panel.transform,"Free Drive",26,57*sy,w-52,45,32,White);
+            FitLine(Label(panel.transform,"",26,107*sy,w-52,24,15,CoastalHudTheme.Amber),12).name="Streak bonus";
             Label(panel.transform,"Impact score",26,134*sy,w-52,22,13,Muted);
             Label(panel.transform,"0",24,164*sy,w-48,67,55,White).name="Final score";
             var columns=(w-52)/3;
-            var titles=new[]{"Vehicles hit","Best chain","Top km/h"};var names=new[]{"Final hits","Final chain","Final speed"};
+            var titles=new[]{"Total hits","Best streak","Top km/h"};var names=new[]{"Final hits","Final chain","Final speed"};
             for(var i=0;i<3;i++)
             {
                 Label(panel.transform,titles[i],26+columns*i,259*sy,columns,22,12,Muted);
@@ -599,6 +550,7 @@ namespace CarCrash
             var menu = phase is CarCrashHudInput.RunPhase.Home or CarCrashHudInput.RunPhase.Briefing or CarCrashHudInput.RunPhase.Showroom;
             _atmosphere.showroom = menu;
             _home.SetActive(phase == CarCrashHudInput.RunPhase.Home);
+            if (_home.activeSelf) RefreshHome();
             _briefing.SetActive(phase == CarCrashHudInput.RunPhase.Briefing);
             if (_briefing.activeSelf) RefreshBriefing();
             _showroom.SetActive(phase == CarCrashHudInput.RunPhase.Showroom);
@@ -623,7 +575,9 @@ namespace CarCrash
                 ResultText("Result status", _session.NewBest ? "New personal best" : "Drive complete");
                 ResultText("Final score", _session.scoring.Score.ToString("N0"));
                 ResultText("Final hits", _session.scoring.Hits.ToString("00"));
-                ResultText("Final chain", "x" + (_session.scoring.PeakChainDepth + 1));
+                ResultText("Final chain", _session.scoring.Streak.Longest.ToString());
+                ResultText("Streak bonus", _session.scoring.Streak.BonusPoints > 0
+                    ? $"Includes {_session.scoring.Streak.BonusPoints:N0} streak points" : "Hit again within 5 seconds for a bonus");
                 ResultText("Final speed", _session.PeakSpeed.ToString("0"));
             }
             RefreshDrivingDemoHud();
@@ -672,31 +626,30 @@ namespace CarCrash
             _displaySpeed = Mathf.Lerp(_displaySpeed, car.SpeedKmh, 1f - Mathf.Exp(-10f * dt));
             _displayScore = Mathf.MoveTowards(_displayScore, total, Mathf.Max(500f, Mathf.Abs(total - _displayScore) * 12f) * dt);
             SetText(_score, Mathf.RoundToInt(_displayScore).ToString("N0"));
-            SetText(_hits, $"{hits} hits");
-            SetText(_combo, course != null ? "PTS" : $"x{score.LastMultiplier:0.0}");
-            if (_session.IsTrial)
-            {
-                SetText(_score, $"{course.PassedCheckpoints}/{course.CheckpointCount}");
-                SetText(_hits, "Cleared");
-                SetText(_combo, "RACE");
-            }
+            var streak = score.Streak;
+            var active = course == null && streak.Count(Time.time) > 0;
+            _streakFill.parent.gameObject.SetActive(active);
+            if (active) SetFill(_streakFill, streak.Remaining(Time.time));
+            SetText(_hits, _session.IsTrial ? "Cleared" : active ? $"{streak.Count(Time.time)} streak" : $"{hits} hits");
+            SetText(_combo, _session.IsTrial ? "RACE" : active ? $"{streak.Multiplier(Time.time):0.##}x" : "PTS");
+            if (_session.IsTrial) SetText(_score, $"{course.PassedCheckpoints}/{course.CheckpointCount}");
             SetText(_scoreCaption, _session.IsTrial ? "Checkpoints" : "Score");
             var seconds = _session.IsTimed && !_session.IsTrial ? Mathf.Max(0, Mathf.CeilToInt(_session.SelectedCourse.TimeLimit - _session.ElapsedSeconds))
                 : Mathf.FloorToInt(_session.ElapsedSeconds);
             SetText(_timer, $"{seconds / 60:00}:{seconds % 60:00}");
-            if (_timerCaption != null) SetText(_timerCaption, _session.IsTrial ? "Race time" : _session.IsTimed ? "Time left" : "Session");
             SetText(_modeCaption, _session.DrivingDemoActive ? "Driving demo" : _session.IsTrial ? "Time trial" : course != null ? "Impact Run" : "Free Drive");
             _timer.color = !_session.IsTrial && _session.IsTimed && seconds <= 10 ? new Color(1f, 0.36f, 0.22f) : White;
             SetText(_speed, Mathf.RoundToInt(_displaySpeed).ToString("0"));
             SetText(_gear, car.Reversing ? "R" : car.SpeedKmh < 1f ? "N" : Mathf.Clamp(Mathf.FloorToInt(car.SpeedKmh / 38f) + 1, 1, 6).ToString());
             SetText(_cameraLabel, _portrait&&_width<450 ? "View" : _session.CameraRig.View.ToString());
-            SetText(_boostLabel, car.BoostActive ? "Nitro active" : car.BoostCharge >= 0.35f ? $"Nitro {car.BoostCharge * 100f:0}%" : "Recharging");
+            SetText(_boostLabel, car.BoostActive ? "Active" : car.BoostCharge >= 0.35f ? $"Nitro {car.BoostCharge * 100f:0}%" : "Charging");
             SetText(_integrity, $"Body {100f - score.Damage:0}%");
             SetFill(_boostFill, car.BoostCharge);
             SetFill(_damageFill, 1f - score.Damage / 100f);
             _damageFill.GetComponent<Image>().color = score.Damage > 65f ? new Color(1f, 0.43f, 0.35f) : Accent;
-            var revs = car.SpeedKmh < 1 ? 0.08f : 0.2f + Mathf.Repeat(car.SpeedKmh / 38f, 1f) * 0.7f;
-            SetFill(_rpmFill, revs);
+            _dial.value = Mathf.Clamp01(_displaySpeed / Mathf.Max(1f, car.maxSpeedKmh));
+            _dial.boosting = car.BoostActive;
+            if (_race.activeSelf) _dial.SetVerticesDirty();
             if (_race.activeSelf) _radar.SetVerticesDirty();
             _atmosphere.value = car.SpeedKmh / 240f;
             _atmosphere.boosting = car.BoostActive;
@@ -705,7 +658,9 @@ namespace CarCrash
             var recoveryHint = Application.isMobilePlatform ? "Need a hand? Tap Unstuck" : "Need a hand? Unstuck / R";
             var hint = _session.RecoverySuggested ? recoveryHint : _session.DrivingDemoActive ? _session.DrivingDemoHint
                 : course != null ? course.Hint(car.transform)
-                : car.BoostActive ? "Nitro active" : score.SlowMotionActive ? "Impact cam" : TitleCase(_session.Navigation.Hint);
+                : !string.IsNullOrEmpty(_session.Navigation.Hint) ? TitleCase(_session.Navigation.Hint)
+                : active && streak.Count(Time.time) == 1 ? "Hit again within 5 seconds for a bonus"
+                : hits == 0 && _session.ElapsedSeconds < 7 ? "Chain hits to earn up to 3x points" : "";
             SetText(_eventLabel,hint);_eventBacking.SetActive(!string.IsNullOrEmpty(hint));
             if (_missionMap.activeSelf) _missionRoute.SetVerticesDirty();
             if(_map.activeSelf)
@@ -728,7 +683,7 @@ namespace CarCrash
             {
                 SetText(_impactTitle, course != null ? course.LastTarget : score.LastImpactLabel);
                 SetText(_impactScore, $"+{(course != null ? course.LastPoints : score.LastImpactScore):N0}");
-                _impact.transform.localScale = Vector3.one * (1f + Mathf.Max(0f, 0.16f - sinceImpact) * 0.8f);
+                _impactScore.transform.localScale = Vector3.one * (1f + Mathf.Max(0f, 0.16f - sinceImpact) * 0.8f);
             }
             if (_countdown.activeSelf)
             {

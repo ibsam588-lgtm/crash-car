@@ -13,6 +13,12 @@ namespace CarCrash
 
     public sealed class CityRoadNetwork : MonoBehaviour
     {
+        // The city is baked into the release scene. Dress it before CityVisibility and
+        // the breakable renderer collect their meshes in Start.
+        private CityShopfronts _shopfronts;
+        private void Awake() => _shopfronts = new CityShopfronts(this);
+        private void OnDestroy() => _shopfronts?.Dispose();
+
         public const float MinX=-310,MaxX=310,MinZ=-410,MaxZ=650;
         public const float AvenueHalfWidth = 9f, CrossStreetHalfWidth = 7f;
         public const float CurbsideLightOffset = AvenueHalfWidth + .9f;

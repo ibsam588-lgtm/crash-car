@@ -29,6 +29,7 @@ namespace CarCrash
         public bool SlowMotionActive => _slowMotionRoutine != null;
         public bool SimulationPaused { get; private set; }
         public bool AwardCityPropPoints { get; set; } = true;
+        public SmashStreak Streak { get; } = new();
         public bool ImpactSlowMotionEnabled { get; set; } = true;
 
         private Coroutine _slowMotionRoutine;
@@ -74,8 +75,7 @@ namespace CarCrash
             LastImpactKmh = impactKmh;
             LastImpactScore = Mathf.RoundToInt(impactKmh * scorePerKmh * LastMultiplier + LastChainDepth * 520f);
             LastImpactLabel = LastChainDepth > 0 ? $"Chain reaction  x{LastChainDepth + 1}" : "Traffic impact";
-            Score += LastImpactScore;
-            LastImpactRealtime = Time.realtimeSinceStartup;
+            BankHit(LastImpactScore);
             GetComponent<VehicleImpactEffects>()?.EmitImpact(point, -relativeVelocity.normalized, relativeVelocity, impactKmh);
 
             if (LastChainDepth == 0)
@@ -108,8 +108,13 @@ namespace CarCrash
             LastMultiplier = 1f;
             LastImpactKmh = speedKmh;
             LastImpactLabel = label;
-            LastImpactScore = points;
-            Score += points;
+            BankHit(points);
+        }
+
+        private void BankHit(int points)
+        {
+            LastImpactScore = AwardCityPropPoints ? Streak.AddHit(Time.time, points) : points;
+            Score += LastImpactScore;
             LastImpactRealtime = Time.realtimeSinceStartup;
         }
 
