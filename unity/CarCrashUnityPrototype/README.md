@@ -27,9 +27,16 @@ This folder contains the Unity 6 production prototype for Car Crash.
 
 ## Dynamic Racing UI
 
-The modern Elysian interface uses Inter typography, rounded navy panels, blue accents and subtle unscaled hover, press and menu transitions. Home has a primary driving action; the garage has six selectable vehicle cards and circular paint swatches. Floating driving cards show navigation, speed, gear, integrity and nitro, with a consistent touch control row. The city map uses numbered destination cards and highlights the active route. Layouts adapt to desktop, portrait and compact landscape windows.
+Home previews your active ride, top speed, drivetrain and credit balance. Drag the car to orbit. Choose Quick play for Free Drive, Impact Run, street races and the daily race. Open Settings to change the lighting and toggle passing rain showers. These preferences also apply on the road.
 
-Home offers Impact Run, Free Drive, the garage, and a driving guide. In Impact Run, the course card shows the route, medal targets, and selected car. Change the car in the live garage and return to the same briefing. A three-second countdown leads into the course, where cyan road arrows and the minimap guide the next turn. Free Drive is untimed and continues through stops and crashes until the player ends the session.
+- **Career** contains six chapters with ten missions each. Complete six distinct missions in one chapter to open the next. The first completion pays a bonus. Replays still earn driving credits. Free Drive goals end automatically when met. Track goals require the finish line. The separate course ladder and daily records are unchanged by a career run.
+- **Race** puts you against three non-contact rivals on four checkpoint routes. Recovery adds four seconds. Daily race is a solo time trial.
+- **Free Drive** has no time limit. Smash objects to earn points and trigger pursuits. Wanted levels rise with additional hits, up to five. Get over 65 m ahead for five seconds to escape. A capture deducts up to 25 CR from this drive. Use the ramp ahead of spawn or either ramp at Apex Motor Park at 35 km/h or faster. Tap Trick in the air to spin, or hold a steering direction while tapping to roll.
+- **Garage** has seven free vehicles and six premium models. Premium models can be purchased permanently with earned credits or rented for 24 hours. Each owned vehicle has three levels of engine, handling and armor upgrades. Driver, helmet design and outfit selection apply across the fleet.
+- **Rewards** offers a seven-day login streak and three challenges per UTC day. Claim the login reward manually. Challenge bonuses pay once, at the end of the drive. Credits, purchases, upgrades and progression are stored on this device.
+- **Multiplayer** pairs two installed games on a shared private IPv4 network. The host selects a course and shares the displayed address and four-digit race code. The other driver selects Join a friend and enters both. Allow local network access and use Wi-Fi that allows traffic between devices on UDP port 39642. The synchronized countdown starts on connection. Pause leaves the clock running. Cars exchange positions, checkpoint counts and finish times directly. Results are local and intended for friendly racing. The web build does not support these races.
+
+For batch validation, use `-batchmode -quit -executeMethod CarCrashEditor.CoastProgressValidation.Validate` for progression and `CarCrashEditor.CoastNetworkValidation.Validate` for the two UDP peers. Run `-batchmode -executeMethod CarCrashEditor.CoastDrivingValidation.Validate` without `-quit` for live rain, ramp, police, traffic clearance and rival tests. The validator exits when it finishes and writes `Builds/Validation/coast-driving-qa.json`.
 
 ### Impact Run courses
 
@@ -101,7 +108,7 @@ The garage also offers Apex GT, Summit AWD, Ridgeback 4x4, Atlas Hauler, and Iro
 
 Crashes produce speed-scaled sparks, dust, glass spray, an expanding ground splash, impact audio, and brief Android feedback on strong hits. Hard scenery hits mark paint and can crack the windscreen. Rear lamps respond to braking and reverse. Heavy vehicles have fitted cargo hardware, underbody protection, and suspension details. Pedestrians stumble and slow after glancing contact, and hard collisions leave them down with a jointed ragdoll. Course points come from marked props.
 
-Run `Car Crash > Validate Garage Fleet and Crash Effects` for real forward/reverse driving in all six vehicles and a scenery-impact particle lifecycle test. It writes `Builds/Validation/fleet-qa.json`.
+Run `Car Crash > Validate Garage Fleet and Crash Effects` for real forward/reverse driving across the fleet and a scenery-impact particle lifecycle test. It writes `Builds/Validation/fleet-qa.json`.
 
 ## UI Verification
 

@@ -12,6 +12,7 @@ namespace CarCrash
 
         private readonly List<Transform> _detachable = new();
         private readonly HashSet<int> _detachedIds = new();
+        private readonly List<(Material material, Color original)> _damagedPaint = new();
         private readonly List<(MeshFilter filter, Mesh original, Mesh damaged)> _crushedMeshes = new();
         private Renderer[] _renderers = Array.Empty<Renderer>();
 
@@ -121,6 +122,17 @@ namespace CarCrash
 
         private void OnDestroy() => RestoreCrush();
 
+        internal void RestoreDamage()
+        {
+            RestoreCrush();
+            foreach (var (material, original) in _damagedPaint)
+                if (material != null) material.color = original;
+            _damagedPaint.Clear();
+            foreach (var part in _detachable)
+                if (part != null && _detachedIds.Contains(part.GetInstanceID())) part.gameObject.SetActive(true);
+            _detachedIds.Clear();
+        }
+
         private bool IsWheelPart(Transform part)
         {
             for (var current = part; current != visualRoot && current != null; current = current.parent)
@@ -161,6 +173,7 @@ namespace CarCrash
             {
                 if (material != null && material.HasProperty("_Color"))
                 {
+                    _damagedPaint.Add((material, material.color));
                     material.color = Color.Lerp(material.color, new Color(0.045f, 0.035f, 0.03f, 1f), damageAmount);
                 }
             }
@@ -168,8 +181,13 @@ namespace CarCrash
 
         private void DetachPart(Transform part, Vector3 point, Vector3 relativeVelocity, float impactKmh, int chainDepth)
         {
+            if (!part.gameObject.activeSelf) return;
             _detachedIds.Add(part.GetInstanceID());
             var bounds = CalculateBounds(part);
+            // Throw a disposable copy so recycling restores the complete vehicle.
+            var original = part;
+            part = Instantiate(original, original.parent, false);
+            original.gameObject.SetActive(false);
             part.SetParent(null, true);
 
             var collider = part.GetComponent<Collider>();

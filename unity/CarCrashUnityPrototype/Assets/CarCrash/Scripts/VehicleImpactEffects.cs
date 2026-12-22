@@ -12,6 +12,8 @@ namespace CarCrash
         public int LiveParticles => (_sparks != null ? _sparks.particleCount : 0) + (_dust != null ? _dust.particleCount : 0) + (_glass != null ? _glass.particleCount : 0);
         private ParticleSystem _sparks, _dust, _glass, _smoke;
         private ArcadeVehicleController _vehicle;
+        private TireTrails _tireTrails;
+        public bool TireTracksActive => _tireTrails?.Active == true;
         private CrashScoring _scoring;
         private VehicleAudio _audio;
         private float _nextSmoke;
@@ -34,6 +36,7 @@ namespace CarCrash
             _dust = CreateEmitter("Impact dust splash", 240, 1.45f, true);
             _glass = CreateEmitter("Impact glass spray", 180, 0.95f, false);
             _smoke = CreateEmitter("Tyre and engine smoke", 110, 1.15f, true);
+            if (_vehicle != null) _tireTrails = new TireTrails(_smoke);
             _audio = GetComponent<VehicleAudio>();
             if (_audio == null) _audio = gameObject.AddComponent<VehicleAudio>();
             var sparksRenderer = _sparks.GetComponent<ParticleSystemRenderer>();
@@ -170,16 +173,16 @@ namespace CarCrash
             }
         }
 
+        private void FixedUpdate() => _tireTrails?.Sample(_vehicle);
+        internal void ResetTireTrails() => _tireTrails?.Clear();
+        private void OnDestroy() => _tireTrails?.Dispose();
+
         private void LateUpdate()
         {
+            _tireTrails?.Draw();
             if (Time.timeScale > 0f && _vehicle != null && Time.time >= _nextSmoke)
             {
                 _nextSmoke = Time.time + .085f;
-                if (_vehicle.SpeedKmh > 36f && (Mathf.Abs(_vehicle.CurrentSteer) > .56f || _vehicle.BoostActive))
-                {
-                    TireSmoke(_vehicle.rearLeftCollider);
-                    TireSmoke(_vehicle.rearRightCollider);
-                }
                 if (_scoring != null && _scoring.Damage > 38f)
                 {
                     var hood = transform.TransformPoint(new Vector3(0, GetComponent<BoxCollider>().bounds.size.y * .62f, 1.72f));
@@ -197,13 +200,6 @@ namespace CarCrash
                 _block.SetColor("_Color", new Color(0.74f, 0.68f, 0.51f, (1f - age) * 0.22f));
                 _rings[i].GetComponent<Renderer>().SetPropertyBlock(_block);
             }
-        }
-
-        private void TireSmoke(WheelCollider wheel)
-        {
-            if (!wheel.GetGroundHit(out var hit) || (Mathf.Abs(hit.sidewaysSlip) < .34f && Mathf.Abs(hit.forwardSlip) < .45f)) return;
-            Emit(_smoke, hit.point + Vector3.up * .09f, Vector3.up - transform.forward * .35f, 3, .16f, .28f, 1.7f,
-                new Color(.72f,.73f,.71f,.28f), 1.15f);
         }
 
         private void ImpactHaptic(float strength)

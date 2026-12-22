@@ -169,6 +169,14 @@ namespace CarCrash
             _body = GetComponent<Rigidbody>();
         }
 
+        private void ClearPlayerContact()
+        {
+            if (_mission == null || _mission.VehicleBody == null) return;
+            var hull = GetComponent<Collider>();
+            foreach (var other in _mission.VehicleBody.GetComponentsInChildren<Collider>())
+                if (other.enabled) Physics.IgnoreCollision(hull, other, true);
+        }
+
         private void OnCollisionEnter(Collision collision)
         {
             if (_credited || _mission == null || !_mission.Running || collision.rigidbody == null) return;
@@ -190,6 +198,14 @@ namespace CarCrash
                 if (direction.sqrMagnitude < .1f) direction = collision.rigidbody.transform.forward;
                 _body.linearVelocity = direction * Mathf.Clamp(speed * .045f, 1.5f, 6f) + Vector3.up * .25f;
                 _body.angularVelocity = Vector3.Cross(Vector3.up, direction) * 2.6f;
+            }
+
+            if (_kind == ImpactTargetKind.Wreck)
+            {
+                MovingTrafficObstacle.ShoveClear(_body, collision.rigidbody, _body.linearVelocity, speed / 3.6f);
+                // Leave the wreck live for chain hits, but never pin the driver to a barrier.
+                Invoke(nameof(ClearPlayerContact), .25f);
+                Destroy(gameObject, 5f);
             }
 
             if (_kind != ImpactTargetKind.Cone && speed >= 12f)

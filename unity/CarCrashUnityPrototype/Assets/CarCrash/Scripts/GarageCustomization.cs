@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace CarCrash
 {
-    public enum GarageUpgrade { Wheels, RimFinish, Sidewalls, Headlights, AuxiliaryLights, PaintFinish, BodyKit, WindowTint }
+    public enum GarageUpgrade { Wheels, RimFinish, Sidewalls, Headlights, AuxiliaryLights, PaintFinish, BodyKit, WindowTint, Livery }
 
     internal readonly struct HeadlightProfile
     {
@@ -28,6 +28,7 @@ namespace CarCrash
         private static readonly string[] AuxiliaryLights = { "None", "Fog pods", "LED bar" };
         private static readonly string[] PaintFinishes = { "Gloss", "Satin", "Matte" };
         private static readonly string[] Windows = { "Factory", "Clear", "Smoke", "Sea glass" };
+        private static readonly string[] Liveries = { "Factory", "Ivory twins", "Carbon sprint", "Sunset offset", "Seafoam stripe" };
         private static readonly string[] StreetKits = { "Factory", "Front splitter", "Rear lip" };
         private static readonly string[] UtilityKits = { "Factory", "Brush guard", "Recovery kit" };
         private static readonly string[] HaulerKits = { "Factory", "Bumper guard", "Recovery kit" };
@@ -66,6 +67,7 @@ namespace CarCrash
             GarageUpgrade.PaintFinish => "Paint finish",
             GarageUpgrade.BodyKit => "Body kit",
             GarageUpgrade.WindowTint => "Window tint",
+            GarageUpgrade.Livery => "Racing stripes",
             _ => ""
         };
 
@@ -78,6 +80,7 @@ namespace CarCrash
             GarageUpgrade.AuxiliaryLights => AuxiliaryLights,
             GarageUpgrade.PaintFinish => PaintFinishes,
             GarageUpgrade.WindowTint => Windows,
+            GarageUpgrade.Livery => Liveries,
             GarageUpgrade.BodyKit when vehicleId == "hauler" => HaulerKits,
             GarageUpgrade.BodyKit when IsUtility(vehicleId) => UtilityKits,
             GarageUpgrade.BodyKit => StreetKits,

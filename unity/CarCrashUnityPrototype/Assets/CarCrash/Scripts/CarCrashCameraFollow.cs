@@ -30,6 +30,11 @@ namespace CarCrash
         private float _transitionUntil;
         private float _orbitDirection = 1f;
         private bool _autoOrbit = true;
+        private bool _garageShowroom;
+        private bool _returningFromGarage;
+        private bool _snapToDrive;
+        private float _garageDisplayAngle;
+        private (float orbit, float direction, bool automatic, float fieldOfView) _roadShowcase;
         private readonly RaycastHit[] _obstructions = new RaycastHit[64];
         private readonly List<Renderer> _showcaseHiddenTraffic = new();
 
@@ -47,13 +52,26 @@ namespace CarCrash
         {
             RestoreNearCameraTraffic();
             LastOccludedVehicleCount=0;
+            if (_garageShowroom) return;
+            var preview = Showcasing && target != null;
+            var sight = preview ? target.position + Vector3.up * (VehicleSize.y * .5f) - transform.position : Vector3.zero;
+            var ray = new Ray(transform.position, sight);
             foreach(var traffic in _trafficBodies)
             {
-                if(traffic.collider==null||!traffic.collider.gameObject.activeInHierarchy||traffic.collider.bounds.SqrDistance(transform.position)>1.2f*1.2f)continue;
+                if (traffic.collider == null || !traffic.collider.gameObject.activeInHierarchy) continue;
+                var bounds = traffic.collider.bounds;
+                if (bounds.SqrDistance(transform.position) > 1.2f * 1.2f)
+                {
+                    if (!preview) continue;
+                    // Long trucks and wide orbit angles can place the lens beyond the
+                    // static preview clearance. Protect the whole car silhouette.
+                    bounds.Expand(VehicleSize.magnitude);
+                    if (!bounds.IntersectRay(ray, out var distance) || distance * distance > sight.sqrMagnitude) continue;
+                }
                 LastOccludedVehicleCount++;
                 foreach(var renderer in traffic.renderers)
                 {
-                    if(renderer==null)continue;
+                    if (renderer == null || !renderer.enabled) continue;
                     _nearCameraHidden.Add((renderer,renderer.forceRenderingOff));renderer.forceRenderingOff=true;
                 }
             }
@@ -66,16 +84,16 @@ namespace CarCrash
             _nearCameraHidden.Clear();
         }
 
-        public void SetShowcase(bool enabled)
+        private void RefreshShowcaseTraffic()
         {
             foreach (var renderer in _showcaseHiddenTraffic) if (renderer != null) renderer.enabled = true;
             _showcaseHiddenTraffic.Clear();
-            if (enabled && target != null)
+            if (Showcasing && target != null)
             {
                 foreach (var traffic in FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))
                 {
                     if (Vector3.Distance(traffic.transform.position, target.position) > 12f) continue;
-                    foreach (var renderer in traffic.GetComponentsInChildren<Renderer>())
+                    foreach (var renderer in traffic.GetComponentsInChildren<Renderer>(true))
                     {
                         if (!renderer.enabled) continue;
                         _showcaseHiddenTraffic.Add(renderer);
@@ -83,8 +101,21 @@ namespace CarCrash
                     }
                 }
             }
+        }
+
+        public void SetShowcase(bool enabled)
+        {
             Showcasing = enabled;
-            if (!enabled) HomeScreen = false;
+            // Vehicle swaps call this again while the player is on the underground
+            // workshop platform. Keep the road preview clear until the car returns.
+            if (!_garageShowroom || !enabled) RefreshShowcaseTraffic();
+            _snapToDrive = !enabled;
+            if (!enabled)
+            {
+                HomeScreen = false;
+                _returningFromGarage = false;
+                _camera.ResetProjectionMatrix();
+            }
             _orbitDragging = false;
             _transitionUntil = Time.unscaledTime + 2f;
             if (target != null) _vehicle = target.GetComponent<ArcadeVehicleController>();
@@ -96,11 +127,30 @@ namespace CarCrash
             _autoOrbit = false;
             _orbit += degrees;
         }
+
+        internal void SetGarageShowroom(bool enabled)
+        {
+            if (_garageShowroom == enabled) return;
+            _garageShowroom = enabled;
+            _orbitDragging = false;
+            if (enabled)
+            {
+                _roadShowcase = (_orbit, _orbitDirection, _autoOrbit, _camera.fieldOfView);
+                _orbit = _garageDisplayAngle = 38f;
+                _orbitDirection = 1f;
+                _autoOrbit = true;
+                return;
+            }
+            (_orbit, _orbitDirection, _autoOrbit, _camera.fieldOfView) = _roadShowcase;
+            _camera.ResetProjectionMatrix();
+            RefreshShowcaseTraffic();
+            _returningFromGarage = true;
+        }
         public void CycleView() => View = (DrivingView)(((int)View + 1) % 3);
 
         private void LateUpdate()
         {
-            if (target == null || (!Showcasing && Time.timeScale <= 0f && Time.unscaledTime > _transitionUntil)) return;
+            if (target == null || (!Showcasing && !_snapToDrive && Time.timeScale <= 0f && Time.unscaledTime > _transitionUntil)) return;
             var dt = Time.unscaledDeltaTime;
             var blend = 1f - Mathf.Exp(-followSharpness * dt);
             if (Showcasing)
@@ -127,12 +177,15 @@ namespace CarCrash
                 localOffset.y *= 1.25f;
             }
             var desired = ClearCameraPosition(target.TransformPoint(localOffset));
-            var relocated = (transform.position - desired).sqrMagnitude > 55f * 55f;
+            // The countdown runs with physics paused. Put the very first frame at
+            // the driving pose even if a slow scene load used the transition window.
+            var relocated = _snapToDrive || (transform.position - desired).sqrMagnitude > 55f * 55f;
+            _snapToDrive = false;
             transform.position = relocated ? desired : ClearCameraPosition(Vector3.Lerp(transform.position, desired, blend));
             LookAt(target.position + target.forward * lookAhead + Vector3.up * 1.1f, relocated ? 1f : blend);
             var speed = _vehicle != null ? Mathf.Clamp01(_vehicle.SpeedKmh / 200f) : 0f;
             var boost = _vehicle != null && _vehicle.BoostActive ? 6f : 0f;
-            _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, 54f + speed * 12f + boost, blend * 0.6f);
+            _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, 54f + speed * 12f + boost, relocated ? 1f : blend * 0.6f);
 
             var sinceImpact = scoring != null ? Time.realtimeSinceStartup - scoring.LastImpactRealtime : 10f;
             if (_effects != null) sinceImpact = Mathf.Min(sinceImpact,Time.unscaledTime-_effects.LastImpactRealtime);
@@ -146,13 +199,16 @@ namespace CarCrash
 
         private void UpdateShowcase(float dt, float blend)
         {
+            var portrait = _camera.aspect < 1.4f;
+            var garagePreview = _garageShowroom ? GaragePreview(portrait) : default;
             if (Input.GetMouseButtonDown(0))
             {
                 var overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
                 if (Input.touchCount > 0 && EventSystem.current != null)
                     overUi |= EventSystem.current.IsPointerOverGameObject(Input.GetTouch(0).fingerId);
-                _orbitDragging = !overUi;
                 _pointer = Input.mousePosition;
+                var withinPreview = !_garageShowroom || garagePreview.Contains(new Vector2(_pointer.x / Screen.width, _pointer.y / Screen.height));
+                _orbitDragging = !overUi && withinPreview;
             }
             if (!Input.GetMouseButton(0)) _orbitDragging = false;
             if (_orbitDragging)
@@ -168,24 +224,29 @@ namespace CarCrash
                 _orbit += dt * 1.5f * _orbitDirection;
             }
 
-            var portrait = _camera.aspect < 1.4f;
+            if (_garageShowroom)
+            {
+                FrameGarageVehicle(garagePreview, portrait, blend);
+                return;
+            }
             var angle = _orbit * Mathf.Deg2Rad;
             // Keep the whole body in the much narrower horizontal field of view on phones.
-            var radius = portrait ? Mathf.Clamp(6.6f / _camera.aspect, 8.5f, 20f) : HomeScreen ? 8.6f : 7.4f;
+            var radius = portrait ? Mathf.Clamp((HomeScreen ? 5.75f : 6.6f) / _camera.aspect, 8.5f, 20f) : HomeScreen ? 7.35f : 7.4f;
             var size = VehicleSize;
             radius *= Mathf.Max(1f,size.z/4.65f,size.y/2.1f);
             // Large trucks still need a street-sized orbit. Pulling far outside the
             // road can put a building between the lens and the vehicle on phones.
             if (portrait) radius = Mathf.Min(radius,12f);
-            var radial = new Vector3(Mathf.Sin(angle) * radius, (portrait ? 2.5f : 1.95f)+Mathf.Max(0,size.y-1.3f)*.6f, Mathf.Cos(angle) * radius);
+            var radial = new Vector3(Mathf.Sin(angle) * radius, (HomeScreen ? 1.48f : portrait ? 2.5f : 1.95f)+Mathf.Max(0,size.y-1.3f)*.6f, Mathf.Cos(angle) * radius);
             var desired = ClearCameraPosition(target.position + radial);
-            transform.position = ClearCameraPosition(Vector3.Lerp(transform.position, desired, blend * 0.45f));
-            var focusHeight = portrait ? HomeScreen ? -.1f : -1.45f : HomeScreen ? .35f : .1f;
+            transform.position = _returningFromGarage ? desired : ClearCameraPosition(Vector3.Lerp(transform.position, desired, blend * 0.45f));
+            _returningFromGarage = false;
+            var focusHeight = portrait ? HomeScreen ? .43f : -1.45f : HomeScreen ? .35f : .1f;
             focusHeight += Mathf.Max(0,size.y-1.3f)*(!HomeScreen ? .1f : .45f);
             var focus = target.position + Vector3.up * focusHeight;
             // Place the live car beside the menu on wide screens.
             var framingRight = Vector3.Cross(Vector3.up, (focus - transform.position).normalized).normalized;
-            focus -= framingRight * (portrait ? 0f : 1.65f);
+            focus -= framingRight * (portrait ? 0f : HomeScreen ? 1.87f : 1.65f);
             // Position already eases around the orbit; aim at the car throughout
             // fast drags so it cannot leave the frame while rotation catches up.
             LookAt(focus, 1f);
@@ -195,11 +256,67 @@ namespace CarCrash
             if (portrait)
             {
                 var bodyWidth = Mathf.Abs(Mathf.Sin(angle))*size.z+Mathf.Abs(Mathf.Cos(angle))*size.x;
-                framingFov = Mathf.Max(framingFov,2f*Mathf.Atan(bodyWidth/(2f*Mathf.Max(3f,clearDistance)*_camera.aspect*.85f))*Mathf.Rad2Deg);
+                framingFov = Mathf.Max(framingFov,2f*Mathf.Atan(bodyWidth/(2f*Mathf.Max(3f,clearDistance)*_camera.aspect*(HomeScreen ? .9f : .85f)))*Mathf.Rad2Deg);
             }
             if (portrait && !HomeScreen)
                 framingFov = Mathf.Max(framingFov,2f*Mathf.Atan((size.y+size.z*.25f)/(2f*Mathf.Max(3f,clearDistance)*.23f))*Mathf.Rad2Deg);
             _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, Mathf.Clamp(framingFov, baseFov, portrait ? 95f : 75f), blend);
+        }
+
+        private static Rect GaragePreview(bool portrait)
+        {
+            var safe = Screen.safeArea;
+            var width = Mathf.Max(1f, Screen.width);
+            var height = Mathf.Max(1f, Screen.height);
+            // The garage sheet is sized in canvas units and anchored inside the safe area.
+            if (portrait)
+            {
+                var sheet = Mathf.Min(408f * height / 900f, safe.height * .59f);
+                return Rect.MinMaxRect(safe.xMin / width, (safe.yMin + sheet) / height,
+                    safe.xMax / width, safe.yMax / height);
+            }
+
+            var scale = height / (height < 540f ? 480f : 720f);
+            var panel = Mathf.Min(392f * scale, .49f * safe.width - 12f * scale);
+            return Rect.MinMaxRect((safe.xMin + panel + 22f * scale) / width, safe.yMin / height,
+                safe.xMax / width, safe.yMax / height);
+        }
+
+        private void FrameGarageVehicle(Rect preview, bool portrait, float blend)
+        {
+            _garageDisplayAngle = Mathf.LerpAngle(_garageDisplayAngle, _orbit, blend);
+            var angle = _garageDisplayAngle * Mathf.Deg2Rad;
+            var pitch = (portrait ? 10f : 13f) * Mathf.Deg2Rad;
+            var radial = new Vector3(Mathf.Sin(angle) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(angle) * Mathf.Cos(pitch));
+            var right = Vector3.Cross(Vector3.up, -radial).normalized;
+            var up = Vector3.Cross(-radial, right);
+            var size = VehicleSize;
+            // Preserve a usable horizontal angle on tall phones so the Atlas can
+            // orbit inside the workshop without moving the camera through its walls.
+            var previewAspect = Mathf.Max(.26f, _camera.aspect * preview.width);
+            var fov = portrait ? Mathf.Max(45f, 2f * Mathf.Atan(.226f / previewAspect) * Mathf.Rad2Deg) : 40f;
+            var slope = Mathf.Tan(fov * Mathf.Deg2Rad * .5f);
+            var horizontal = slope * _camera.aspect * Mathf.Max(.12f, preview.width * .88f);
+            var vertical = slope * Mathf.Max(.12f, preview.height * (portrait ? .68f : .64f));
+            var extents = size * .5f + new Vector3(.16f, .16f, .22f);
+
+            // Fit all eight corners, including the near bumper, across a complete orbit.
+            var distance = 4.8f;
+            for (var corner = 0; corner < 8; corner++)
+            {
+                var point = new Vector3((corner & 1) == 0 ? -extents.x : extents.x,
+                    (corner & 2) == 0 ? -extents.y : extents.y, (corner & 4) == 0 ? -extents.z : extents.z);
+                var fit = Mathf.Max(Mathf.Abs(Vector3.Dot(right, point)) / horizontal, Mathf.Abs(Vector3.Dot(up, point)) / vertical);
+                distance = Mathf.Max(distance, Vector3.Dot(radial, point) + fit);
+            }
+            var focus = GarageShowroom.FloorPosition + Vector3.up * (size.y * .5f + .04f);
+            transform.SetPositionAndRotation(focus + radial * distance, Quaternion.LookRotation(-radial, Vector3.up));
+            _camera.fieldOfView = fov;
+            _camera.ResetProjectionMatrix();
+            var lens = _camera.projectionMatrix;
+            lens[0, 2] = 1f - preview.center.x * 2f;
+            lens[1, 2] = 1f - preview.center.y * 2f;
+            _camera.projectionMatrix = lens;
         }
 
         private Vector3 ClearCameraPosition(Vector3 desired)

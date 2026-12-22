@@ -17,6 +17,7 @@ Shader "CarCrash/ArchitecturalGlass"
         #pragma surface surf StandardSpecular fullforwardshadows addshadow
         fixed4 _Color;
         half _Glossiness,_RoomLight,_Shopfront;
+        half _ElysianWindowLights;
         struct Input { float2 uv_MainTex; float3 viewDir; float3 worldPos; };
         void surf(Input IN,inout SurfaceOutputStandardSpecular o)
         {
@@ -53,7 +54,10 @@ Shader "CarCrash/ArchitecturalGlass"
             o.Albedo=lerp(interior,_Color.rgb,.36);
             o.Specular=half3(.055,.057,.06);
             o.Smoothness=_Glossiness;
-            o.Emission=interior*_RoomLight;
+            // The city builder assigns lit apartments and storefronts brighter room materials.
+            half lamps = _ElysianWindowLights * smoothstep(.12h,.45h,_RoomLight);
+            half3 lampTint = lerp(half3(3.4,1.65,.54), half3(1.25,.75,.4), _Shopfront);
+            o.Emission=interior*(_RoomLight+lampTint*lamps);
             o.Occlusion=.74;
             o.Alpha=1;
         }

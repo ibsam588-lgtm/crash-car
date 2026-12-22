@@ -3,6 +3,7 @@
 from math import radians, sqrt
 from pathlib import Path
 import re
+import sys
 from uuid import uuid4
 
 import bmesh
@@ -148,7 +149,7 @@ def bake(character):
     graph = bpy.context.evaluated_depsgraph_get()
     posed = []
     for source in list(scene.objects):
-        if source.type != "MESH" or source.name.lower().startswith(("phone", "original skinned ankle", "teeth_base", "shoes")):
+        if source.type != "MESH" or source.name.lower().startswith(("briefcase", "phone", "original skinned ankle", "teeth_base", "shoes")):
             continue
         model = bake_mesh(source, graph, head_center)
         trim_mesh(model)
@@ -170,4 +171,7 @@ def bake(character):
 
 
 OUTPUT.mkdir(parents=True, exist_ok=True)
-bake("Sam")
+for character in sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ("Sam", "Harper", "Maya"):
+    if character not in ("Sam", "Harper", "Maya"):
+        raise ValueError(f"Unknown driver {character}")
+    bake(character)

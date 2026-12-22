@@ -7,11 +7,39 @@ namespace CarCrash
     {
         private const string DriverName = "Cabin driver";
         private const float CabinShade = .79f;
-        private static GameObject _sam;
-
-        public static void InstallPlayer(Transform chassis, string vehicleId)
+        private const string CharacterKey = "CarCrash.Driver.Character";
+        private const string OutfitKey = "CarCrash.Driver.Outfit";
+        internal static readonly string[] Characters = { "Sam", "Harper", "Maya" };
+        internal static readonly string[] Outfits = { "Original", "Lagoon", "Sunset", "Cobalt", "Ivory" };
+        internal static readonly Color[] Fabrics =
         {
-            var driver = chassis.Find(DriverName) ?? Create(chassis, false);
+            Color.white, new Color32(49, 215, 176, 255), new Color32(254, 90, 62, 255),
+            new Color32(74, 128, 246, 255), new Color32(251, 237, 207, 255)
+        };
+        private static readonly GameObject[] Models = new GameObject[Characters.Length];
+        public static int Character => Mathf.Clamp(CoastWallet.GetInt(CharacterKey), 0, Characters.Length - 1);
+        public static int Outfit => Mathf.Clamp(CoastWallet.GetInt(OutfitKey), 0, Outfits.Length - 1);
+
+        internal static bool SaveLook(int outfit, int character)
+        {
+            if ((uint)character >= Characters.Length || (uint)outfit >= Outfits.Length) return false;
+            CoastWallet.SetInt(CharacterKey, character);
+            CoastWallet.SetInt(OutfitKey, outfit);
+            if (!Application.isBatchMode) PlayerPrefs.Save();
+            return true;
+        }
+
+        public static void InstallPlayer(Transform chassis, string vehicleId, bool refresh = false)
+        {
+            var driver = chassis.Find(DriverName);
+            if (refresh && driver != null)
+            {
+                driver.gameObject.SetActive(false);
+                driver.SetParent(null);
+                Object.Destroy(driver.gameObject);
+                driver = null;
+            }
+            if (driver == null) driver = Create(chassis, false);
             if (driver != null)
                 driver.SetLocalPositionAndRotation(HeadPosition(vehicleId), Quaternion.identity);
         }
@@ -42,15 +70,19 @@ namespace CarCrash
             _ => new(-.35f, 1.095f, .09f)
         };
 
-        private static Transform Create(Transform chassis, bool traffic)
+        internal static Transform Create(Transform chassis, bool traffic)
         {
-            if (_sam == null) _sam = Resources.Load<GameObject>("CabinDrivers/Sam");
-            if (_sam == null) return null;
+            var character = traffic ? 0 : Character;
+            var outfit = traffic ? 0 : Outfit;
+            if (Models[character] == null)
+                Models[character] = Resources.Load<GameObject>("CabinDrivers/" + Characters[character]);
+            if (Models[character] == null) return null;
 
             var seat = new GameObject(DriverName).transform;
             seat.SetParent(chassis, false);
             // Keep the model import's orientation under the seat anchor.
-            var driver = Object.Instantiate(_sam, seat, false);
+            var driver = Object.Instantiate(Models[character], seat, false);
+            driver.name = Characters[character];
             var baseColor = Shader.PropertyToID("_Color");
             var block = new MaterialPropertyBlock();
             var renderers = driver.GetComponentsInChildren<MeshRenderer>();
@@ -65,10 +97,19 @@ namespace CarCrash
                     var material = materials[index];
                     if (material == null || !material.HasProperty(baseColor)) continue;
                     var color = material.GetColor(baseColor);
+                    // Neutralize each garment's baked tint while retaining the original folds and seams.
+                    if (outfit != 0) color = material.name switch
+                    {
+                        "Ped_sam_12" => Fabrics[outfit] * new Color(1.6f, 1.6f, .8f),
+                        "Ped_harper_09" => Fabrics[outfit] * new Color(3f, 3f, 3f),
+                        "Ped_maya_10" => Fabrics[outfit] * new Color(1.3f, 3f, 1.5f),
+                        _ => color
+                    };
                     block.SetColor(baseColor, new Color(color.r * CabinShade, color.g * CabinShade, color.b * CabinShade, color.a));
                     renderer.SetPropertyBlock(block, index);
                 }
             }
+            if (!traffic) DriverHelmet.Fit(seat,character,outfit);
             if (traffic)
             {
                 // A distant occupant is sub-pixel through the glass. Save the extra material passes.

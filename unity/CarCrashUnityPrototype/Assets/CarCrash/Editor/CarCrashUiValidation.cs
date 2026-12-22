@@ -110,12 +110,30 @@ namespace CarCrashEditor
                         CityLightingRig.SetNightEnabled(false);
                         Check(_session.Phase == CarCrashHudInput.RunPhase.Home && Time.timeScale == 0f && _session.CameraRig.Showcasing,
                             "The game opens at a real home screen with the city safely paused");
+                        Check(GameObject.Find("Career") != null && GameObject.Find("Daily rewards") != null &&
+                            GameObject.Find("Wi-Fi race") != null, "Home offers Career, Daily rewards and Multiplayer");
+                        GameObject.Find("Quick play").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(GameObject.Find("Free Drive") != null && GameObject.Find("Impact Run") != null && GameObject.Find("Open garage") != null,
-                            "Home offers Free Drive, Impact Run, and the garage");
+                            "Quick play offers Free Drive and Impact Run alongside garage access on Home");
                         var homeLogo = GameObject.Find("Coastal Circuit home logo")?.GetComponent<UnityEngine.UI.RawImage>();
                         Check(homeLogo != null && homeLogo.texture != null && homeLogo.texture.name == "CoastalCircuit" &&
                             homeLogo.uvRect.width > .8f && !homeLogo.raycastTarget,
                             "Home loads the supplied wordmark with its original proportions and keeps menu input unobstructed");
+                        GameObject.Find("Today’s race").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(_session.DailyTrial && _session.Phase == CarCrashHudInput.RunPhase.Briefing &&
+                            _session.CourseUnlocked, "The home shortcut opens the daily race even when that level is locked");
+                        _session.ReturnHome();
+                        GameObject.Find("Home settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        var weather = GameObject.Find("Weather").GetComponent<UnityEngine.UI.Button>();
+                        var originalRain = CoastalDrive.RainEnabled;
+                        weather.onClick.Invoke();
+                        Check(originalRain != CoastalDrive.RainEnabled, "Rain can be toggled from settings");
+                        weather.onClick.Invoke();
+                        GameObject.Find("Sunset setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Sunset, "Home can preview sunset");
+                        GameObject.Find("Day setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Day, "Home can restore daylight");
+                        GameObject.Find("Close settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         _soundtrack = _session.Soundtrack;
                         var source = _soundtrack.GetComponent<AudioSource>();
                         Check(source.clip != null && source.clip.name == "ArcadeRush" && source.clip.length > 27f &&
@@ -142,7 +160,11 @@ namespace CarCrashEditor
                         darkMode.onClick.Invoke();
                         Check(CityLightingRig.NightEnabled != wasNight && PlayerPrefs.GetInt(CityLightingRig.NightPreferenceKey) == (wasNight ? 0 : 1),
                             "Dark mode switches city lighting and saves the setting");
-                        darkMode.onClick.Invoke();
+                        GameObject.Find("Sunset setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Sunset &&
+                            RenderSettings.skybox.shader.name == "CarCrash/ElysianSunsetSky", "Sunset selects the warm coastal sky");
+                        GameObject.Find("Day setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Day, "Daylight can be restored after sunset");
                         _session.Hud.SendMessage("RebuildLayout");
                         Check(_session.Hud.SettingsVisible &&
                             GameObject.Find("Motion steering setting").GetComponent<UnityEngine.UI.Button>().interactable == _session.MotionSteeringAvailable,
@@ -161,6 +183,17 @@ namespace CarCrashEditor
                         _session.Hud.ShowHelp(false);
                         _session.OpenGarage();
                         _session.SelectVehicle(0);
+                        Check(GameObject.Find("Speed meter") != null && GameObject.Find("Acceleration meter") != null &&
+                            GameObject.Find("Steering meter") != null && GameObject.Find("Armor meter") != null,
+                            "The garage presents four visual performance gauges");
+                        Check(GameObject.Find("Select vehicle roadbreaker") != null && GameObject.Find("Select vehicle velocity") == null,
+                            "The fleet shelf contains no premium models");
+                        GameObject.Find("Garage premium tab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(_session.Garage.Current.premium && GameObject.Find("Select vehicle roadbreaker") == null &&
+                            GameObject.Find("Select vehicle velocity") != null,
+                            "The premium tab reveals its own collection and previews a premium model");
+                        GameObject.Find("Garage fleet tab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(_session.Garage.Current.id == "roadbreaker", "Returning to Fleet restores its previous selection");
                         var readableButtons = true;
                         var uiCanvas = Object.FindFirstObjectByType<Canvas>();
                         foreach (var button in uiCanvas.GetComponentsInChildren<UnityEngine.UI.Button>(true))
@@ -314,6 +347,14 @@ namespace CarCrashEditor
                         Check(_session.CameraRig.View != view, "Camera control changes the live driving view");
                         var target = Object.FindFirstObjectByType<TrafficImpactTarget>();
                         var panelsBeforeBump = AttachedDamageParts();
+                        var streak = new SmashStreak();
+                        Check(streak.AddHit(0f, 100) == 100 && streak.AddHit(4.99f, 100) == 125 && streak.Count(5f) == 2,
+                            "Free Drive rewards successive hits within five seconds");
+                        for (var i = 0; i < 12; ++i) streak.AddHit(6f, 100);
+                        Check(streak.Multiplier(6f) == 3f && streak.AddHit(6f, 100) == 300 && streak.Longest == 15,
+                            "Long streaks count every hit while the points bonus caps at triple");
+                        Check(streak.Remaining(11f) == 0 && streak.AddHit(11f, 100) == 100 && streak.Longest == 15 &&
+                            streak.Count(11f) == 1 && streak.BonusPoints > 0, "Streaks expire without losing banked points or records");
                         var hitsBeforeBump = _session.scoring.Hits;
                         _session.scoring.RegisterTrafficImpact(target, _session.vehicle.transform.position,
                             Vector3.forward * 12.5f, 45f, 0);
@@ -334,6 +375,8 @@ namespace CarCrashEditor
                         Check(looseParts > 0, "Detached body panels keep collision shapes proportional to their real geometry");
                         Check(_session.scoring.Score > 0 && _session.scoring.SlowMotionActive && Time.timeScale < 1f,
                             "Impact updates score and activates cinematic slow motion");
+                        Check(_session.scoring.Streak.Count(Time.time) >= 2 && _session.scoring.Streak.BonusPoints > 0,
+                            "Successive traffic hits award a Free Drive streak bonus");
                         _session.PauseRun();
                         _pausedPosition = _session.vehicle.transform.position;
                         _pausedTime = _session.ElapsedSeconds;

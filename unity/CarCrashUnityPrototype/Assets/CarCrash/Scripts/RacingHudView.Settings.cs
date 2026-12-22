@@ -8,7 +8,8 @@ namespace CarCrash
     {
         private GameObject _settings;
         private Button _motionSetting, _centerSetting, _demoSetting;
-        private Text _motionState, _effectsState, _nightState, _demoState, _settingsHint;
+        private Text _weatherState, _motionState, _effectsState, _demoState, _settingsHint;
+        private readonly (Graphic tile, Text label, Graphic icon)[] _lightingOptions = new (Graphic, Text, Graphic)[3];
 #if !UNITY_IOS || UNITY_EDITOR
         private Text _musicState;
 #endif
@@ -35,7 +36,7 @@ namespace CarCrash
             var width = Mathf.Min(_width - 30f, _portrait ? 450f : 690f);
             var columns = !_portrait && width > 555f ? 2 : 1;
             const float pad = 20f, gap = 9f;
-            var optionCount = 6;
+            var optionCount = 7;
 #if UNITY_IOS && !UNITY_EDITOR
             var adControlsAvailable = iOSAppServices.AdControlsAvailable;
             if (adControlsAvailable) optionCount += 2;
@@ -100,23 +101,25 @@ namespace CarCrash
                 _session.Soundtrack.SetEffectsEnabled(!_session.Soundtrack.EffectsEnabled);
                 RefreshSettings();
             },out _effectsState);
-            Option(4,"Dark mode setting","Dark mode",() =>
-            {
-                CityLightingRig.SetNightEnabled(!CityLightingRig.NightEnabled);
-                RefreshSettings();
-            },out _nightState);
+            BuildLightingOptions(optionsRoot, pad, optionsY + 4 / columns * (rowHeight + gap), columnWidth, rowHeight);
             _demoSetting = Option(5,"Replay driving demo","Driving demo",() =>
             {
                 ShowSettings(false);
                 _session.StartDrivingDemo();
             },out _demoState);
+            Option(6, "Weather", "Rain showers", () =>
+            {
+                CoastalDrive.SetRainEnabled(!CoastalDrive.RainEnabled);
+                RefreshSettings();
+                if (_home.activeSelf) RefreshHome();
+            }, out _weatherState);
 
 #if UNITY_IOS && !UNITY_EDITOR
             if (adControlsAvailable)
             {
-                Option(6, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
+                Option(7, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
                 SetText(adPrivacyState, "Options");
-                Option(7, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
+                Option(8, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
                 SetText(reportState, "Report");
             }
 #endif
@@ -131,6 +134,50 @@ namespace CarCrash
                 () => Application.OpenURL("https://corsairlabs.com/crash-car-elysian-privacy-policy"), TileColor, White);
             ActionButton(panel.transform, "Close settings", "Done", pad + privacyButtonWidth + gap, footerButtonY, footerButtonsWidth - privacyButtonWidth, doneHeight,
                 () => ShowSettings(false), Primary, Ink);
+        }
+
+        private void BuildLightingOptions(Transform parent, float x, float y, float width, float height)
+        {
+            const float gap = 6f;
+            var cell = (width - 2f * gap) / 3f;
+            void Preset(int index, string name, string title, CityLightingRig.TimeOfDay time, RacingHudGraphic.Symbol symbol)
+            {
+                var button = ActionButton(parent, name, title, x + index * (cell + gap), y, cell, height,
+                    () => { CityLightingRig.SetTimeOfDay(time); RefreshSettings(); }, TileColor, White);
+                var label = button.GetComponentInChildren<Text>();
+                var textHeight = label.fontSize * 1.25f;
+                var size = Mathf.Min(23f, height - textHeight - 10f);
+                var top = (height - textHeight - size - 2f) * .5f;
+                var icon = Shape(button.transform, title + " icon", (cell - size) * .5f, top,
+                    size, size, RacingHudGraphic.Shape.Icon, Accent);
+                icon.symbol = symbol;
+                label.rectTransform.anchoredPosition = new Vector2(0, -(top + size + 2f));
+                label.rectTransform.sizeDelta = new Vector2(cell, textHeight);
+                _lightingOptions[(int)time] = (button.targetGraphic, label, icon);
+            }
+
+            Preset(0, "Day setting", "Day", CityLightingRig.TimeOfDay.Day, RacingHudGraphic.Symbol.Day);
+            Preset(1, "Sunset setting", "Sunset", CityLightingRig.TimeOfDay.Sunset, RacingHudGraphic.Symbol.Sunset);
+            Preset(2, "Dark mode setting", "Night", CityLightingRig.TimeOfDay.Night, RacingHudGraphic.Symbol.Night);
+        }
+
+        private void RefreshLightingOptions()
+        {
+            var current = CityLightingRig.CurrentTime;
+            for (var i = 0; i < _lightingOptions.Length; i++)
+            {
+                var option = _lightingOptions[i];
+                var selected = i == (int)current;
+                Color tint = (CityLightingRig.TimeOfDay)i switch
+                {
+                    CityLightingRig.TimeOfDay.Sunset => CoastalHudTheme.Amber,
+                    CityLightingRig.TimeOfDay.Night => new Color32(162, 190, 255, 255),
+                    _ => Accent
+                };
+                option.tile.color = selected ? tint : TileColor;
+                option.label.color = selected ? Ink : White;
+                option.icon.color = selected ? Ink : tint;
+            }
         }
 
         private Button SettingsOption(Transform parent, string name, string title, float x, float y, float width, float height,
@@ -161,7 +208,8 @@ namespace CarCrash
             SetText(_musicState, _session.Soundtrack.MusicEnabled ? "On" : "Off");
 #endif
             SetText(_effectsState, _session.Soundtrack.EffectsEnabled ? "On" : "Off");
-            SetText(_nightState, CityLightingRig.NightEnabled ? "On" : "Off");
+            RefreshLightingOptions();
+            SetText(_weatherState, CoastalDrive.RainEnabled ? "On" : "Off");
             SetText(_demoState, home ? "Replay" : "Home");
             SetText(_settingsHint, centering ? "Keep the phone steady while steering centers."
                 : motionEnabled ? "Hold the phone straight and tap Center tilt. The arrow buttons still steer."

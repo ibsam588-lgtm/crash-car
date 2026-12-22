@@ -76,10 +76,30 @@ namespace CarCrash
                 return;
             }
 
-            if (player != null && player.CurrentThrottle >= 0f && player.CurrentBrake < .2f)
-                PushTraffic(collision.rigidbody, contact, collision.relativeVelocity);
+            if (player != null && player.CurrentBrake < .2f)
+            {
+                if (player.CurrentThrottle >= 0f) PushTraffic(collision.rigidbody, contact, collision.relativeVelocity);
+                if (Mathf.Abs(player.CurrentThrottle) > .2f)
+                    RetainDrive(collision.rigidbody, Mathf.Sign(player.CurrentThrottle), contact, collision.relativeVelocity);
+            }
             _crashVisual?.ApplyImpact(contact.point, collision.relativeVelocity, impactKmh, chainDepth);
             scoring?.RegisterTrafficImpact(this, contact.point, collision.relativeVelocity, impactKmh, chainDepth);
+        }
+
+        // The first contact was resolved against a kinematic traffic body. Replace the
+        // dead stop with the part of forward momentum a moving opponent would absorb.
+        private void RetainDrive(Rigidbody striker, float direction, ContactPoint contact, Vector3 relative)
+        {
+            var axis = Vector3.ProjectOnPlane(striker.transform.forward, Vector3.up).normalized * direction;
+            var alignment = Vector3.Dot(axis, (_mover.Body.worldCenterOfMass - striker.worldCenterOfMass).normalized);
+            if (alignment < .72f || Mathf.Abs(Vector3.Dot(contact.normal, axis)) < .64f) return;
+            float share = striker.mass / (striker.mass + _mover.Body.mass);
+            float cruise = Vector3.Dot(_mover.velocity.normalized * _mover.CurrentCruiseSpeed, axis);
+            float approach = Mathf.Min(48f, Mathf.Abs(Vector3.Dot(relative, axis)) + cruise);
+            float minimum = Mathf.Clamp(approach * share * .63f, 0f, 17f);
+            var outgoing = striker.linearVelocity;
+            striker.linearVelocity = outgoing + axis * Mathf.Max(0f, minimum - Vector3.Dot(outgoing, axis));
+            if (alignment > .95f) striker.angularVelocity *= .38f;
         }
 
         private void PushTraffic(Rigidbody striker, ContactPoint contact, Vector3 relativeVelocity)

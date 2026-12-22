@@ -57,25 +57,37 @@ namespace CarCrashEditor
             {
                 if(_runtimeError!=null) throw new Exception(_runtimeError);
                 if(EditorApplication.timeSinceStartup>_deadline) throw new TimeoutException("Fleet QA stage "+_stage);
-                if(!EditorApplication.isPlaying || EditorApplication.isCompiling || EditorApplication.timeSinceStartup<_next)return;
+                if(!EditorApplication.isPlaying || EditorApplication.isCompiling)return;
+                // Sample acceleration and braking after simulated steps, even on a busy build host.
+                var now = (_stage >= 2 && _stage <= 9) || _stage == 20 || _stage == 21
+                    ? Time.fixedTimeAsDouble : EditorApplication.timeSinceStartup;
+                if(now < _next)return;
                 switch(_stage)
                 {
                     case 0:
                         _session=Object.FindFirstObjectByType<CarCrashHudInput>();
                         if(_session==null || _session.Hud==null)return;
                         _hadVehicle=PlayerPrefs.HasKey("CarCrash.Vehicle"); _oldVehicle=PlayerPrefs.GetInt("CarCrash.Vehicle");
-                        Check(_session.Garage!=null && _session.Garage.vehicles.Length==9,"The garage offers nine complete vehicle models");
+                        var rides = _session.Garage.vehicles;
+                        Check(Array.FindAll(rides, ride => !ride.premium).Length == 7 &&
+                            Array.FindAll(rides, ride => ride.premium).Length >= 5,
+                            "The garage includes seven fleet vehicles and at least five premium models");
                         _session.OpenGarage();
-                        foreach(var spec in _session.Garage.vehicles)
+                        _session.SelectVehicle(0);
+                        foreach(var spec in rides)
                         {
                             var button=GameObject.Find("Select vehicle "+spec.id)?.GetComponent<Button>();
                             if (button == null)
                             {
-                                GameObject.Find("More vehicles")?.GetComponent<Button>().onClick.Invoke();
+                                GameObject.Find(spec.premium ? "Garage premium tab" : "Garage fleet tab")?.GetComponent<Button>().onClick.Invoke();
                                 button=GameObject.Find("Select vehicle "+spec.id)?.GetComponent<Button>();
                             }
                             Check(button!=null,"A working garage card exists for "+spec.displayName);
                             if(button==null)continue;
+                            var portrait = button.GetComponentInChildren<RawImage>();
+                            Check(portrait != null && portrait.enabled && portrait.texture != null &&
+                                portrait.texture.name == spec.id && !portrait.raycastTarget,
+                                "Garage card shows the correct model portrait for " + spec.id);
                             button.onClick.Invoke();
                             Check(_session.Garage.Current==spec && Mathf.Abs(_session.vehicle.GetComponent<Rigidbody>().mass-spec.mass)<1f,
                                 "The card selects the actual vehicle and its handling: "+spec.id);
@@ -86,6 +98,10 @@ namespace CarCrashEditor
                         CheckEditionHardware("police", "Patrol lightbar plinth");
                         CheckEditionHardware("velocity", "Velocity RS carbon aerofoil");
                         CheckEditionHardware("bulwark", "Bulwark upper brush guard");
+                        CheckEditionHardware("solstice", "Integrated fastback deck lip");
+                        CheckEditionHardware("switchback", "Rally roof scoop");
+                        CheckEditionHardware("undertow", "Full-width front luminous belt");
+                        CheckEditionHardware("monarch", "Shooting brake liftgate spoiler");
                         CheckGarageUpgrades();
                         _session.SelectVehicle(0);
                         foreach(var traffic in Object.FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))traffic.gameObject.SetActive(false);
@@ -97,12 +113,12 @@ namespace CarCrashEditor
                         if(_session.Phase!=CarCrashHudInput.RunPhase.Driving)return;
                         _session.Hud.ReleaseControls(); _session.Garage.Select(_index);
                         _drive=new DriveResult { vehicle=_session.Garage.Current.id }; Drives.Add(_drive);
-                        _next=EditorApplication.timeSinceStartup+1; _stage=2; break;
+                        _next=Time.fixedTimeAsDouble+1; _stage=2; break;
                     case 2:
                         foreach(var wheel in _session.vehicle.GetComponentsInChildren<WheelCollider>())if(wheel.isGrounded)_drive.grounded++;
                         Check(_drive.grounded==4,"All four wheels support the vehicle on the real road: "+_drive.vehicle+" grounded="+_drive.grounded);
                         _start=_session.vehicle.transform.position; Hold("Accelerator pedal",true,101);
-                        _next=EditorApplication.timeSinceStartup+1.15; _stage=3; break;
+                        _next=Time.fixedTimeAsDouble+1.15; _stage=3; break;
                     case 3:
                         _drive.forwardMetres=_session.vehicle.transform.position.z-_start.z;
                         Check(_drive.forwardMetres>1f && _session.vehicle.ForwardSpeedKmh>5,"The selected vehicle accelerates forward: "+_drive.vehicle+
@@ -110,30 +126,49 @@ namespace CarCrashEditor
                             " brake="+_session.vehicle.CurrentBrake+" phase="+_session.Phase+" start="+_start+" end="+_session.vehicle.transform.position+
                             " rotation="+_session.vehicle.transform.eulerAngles+" rpm="+_session.vehicle.rearLeftCollider.rpm+" steer="+_session.vehicle.frontLeftCollider.steerAngle);
                         _session.Hud.ReleaseControls(); Hold("Reverse pedal",true,102);
-                        _next=EditorApplication.timeSinceStartup+.12; _stage=4; break;
+                        _next=Time.fixedTimeAsDouble+.12; _stage=4; break;
                     case 4:
                         Check(_session.vehicle.CurrentBrake>0 && _session.vehicle.CurrentThrottle>=0,
                             "REV brakes forward motion before changing direction: "+_drive.vehicle);
-                        _reverseDeadline=EditorApplication.timeSinceStartup+5; _stage=5; break;
+                        _reverseDeadline=Time.fixedTimeAsDouble+5; _stage=5; break;
                     case 5:
                         if(_session.vehicle.ForwardSpeedKmh>-3f)
                         {
-                            if(EditorApplication.timeSinceStartup<_reverseDeadline)return;
+                            if(Time.fixedTimeAsDouble<_reverseDeadline)return;
                             Check(false,"REV reached backward motion within five seconds: "+_drive.vehicle);
                         }
                         _start=_session.vehicle.transform.position;
-                        _next=EditorApplication.timeSinceStartup+.75; _stage=6; break;
+                        _next=Time.fixedTimeAsDouble+.75; _stage=6; break;
                     case 6:
                         _drive.reverseMetres=_start.z-_session.vehicle.transform.position.z;
                         Check(_session.vehicle.Reversing && _drive.reverseMetres>.4f,"Holding REV really drives backward: "+_drive.vehicle+" travel="+_drive.reverseMetres);
                         _heading=_session.vehicle.transform.eulerAngles.y; Hold("Steer left",true,103);
-                        _next=EditorApplication.timeSinceStartup+.75; _stage=7; break;
+                        _next=Time.fixedTimeAsDouble+.75; _stage=7; break;
                     case 7:
                         _drive.reverseHeading=Mathf.DeltaAngle(_heading,_session.vehicle.transform.eulerAngles.y);
                         Check(_drive.reverseHeading>5f,"Reverse steering changes the real heading: "+_drive.vehicle+" heading="+_drive.reverseHeading);
                         _session.Hud.ReleaseControls(); _index++;
-                        if(_index<_session.Garage.vehicles.Length){_stage=1;break;}
-                        _session.Garage.Select(0); _next=EditorApplication.timeSinceStartup+.5; _stage=8; break;
+                        if(_index<_session.Garage.vehicles.Length){_next=0;_stage=1;break;}
+                        _session.Garage.Select(0);
+                        Check(_session.vehicle.SpeedKmh == 0 && !_session.vehicle.GetComponent<VehicleImpactEffects>().TireTracksActive,
+                            "Replacing a sliding car immediately clears speed and tire marks");
+                        _next=Time.fixedTimeAsDouble+.8; _stage=20; break;
+                    case 20:
+                        Check(!_session.vehicle.GetComponent<VehicleImpactEffects>().TireTracksActive,
+                            "A fresh garage selection has no tire trails");
+                        _session.vehicle.GetComponent<Rigidbody>().linearVelocity = Vector3.forward * (80f / 3.6f);
+                        Hold("Brake pedal", true, 104);
+                        _next=Time.fixedTimeAsDouble+.45; _stage=21; break;
+                    case 21:
+                        var tires = _session.vehicle.GetComponent<VehicleImpactEffects>();
+                        var smoke = _session.vehicle.transform.Find("Tyre and engine smoke").GetComponent<ParticleSystem>();
+                        Check(tires.TireTracksActive && smoke.particleCount > 0,
+                            "Braking from 80 km/h on the real road lays tire tracks and emits smoke");
+                        _session.Hud.ReleaseControls();
+                        _session.vehicle.ResetForRelaunch(0f);
+                        Check(!tires.TireTracksActive && smoke.particleCount == 0,
+                            "Vehicle recovery clears tire tracks and smoke before repositioning");
+                        _next=Time.fixedTimeAsDouble+.5; _stage=8; break;
                     case 8:
                         var vehicle=_session.vehicle;
                         vehicle.enabled=false;
@@ -146,7 +181,7 @@ namespace CarCrashEditor
                         wall.transform.localScale=new Vector3(10,2,.5f);
                         vehicle.RecoverAt(new Vector3(2.3f,.16f,-10),Quaternion.identity);
                         body.position=vehicle.transform.position; Physics.SyncTransforms(); body.linearVelocity=Vector3.forward*(80f/3.6f);
-                        _next=EditorApplication.timeSinceStartup+.42; _stage=9; break;
+                        _next=Time.fixedTimeAsDouble+.42; _stage=9; break;
                     case 9:
                         var effects=_session.vehicle.GetComponent<VehicleImpactEffects>();
                         Check(effects.TotalBursts>0 && effects.LiveParticles>50,"A real 80 km/h scenery crash emits a substantial sparks, dust and glass splash");
@@ -257,9 +292,18 @@ namespace CarCrashEditor
             Check(garage.GetUpgrade(GarageUpgrade.Headlights) == 1 && garage.HeadlightColor.r > garage.HeadlightColor.b &&
                 garage.TryGetHeadlightLenses(out var left, out var right) && left.x < -.1f && right.x > .1f,
                 "Warm headlight selection uses the vehicle's separate front lens positions");
+            GameObject.Find("Customize Body").GetComponent<Button>().onClick.Invoke();
+            GameObject.Find("Next upgrade choice 3").GetComponent<Button>().onClick.Invoke();
+            Check(garage.GetUpgrade(GarageUpgrade.Livery) == 1, "The Body tab applies the first custom racing stripe");
             GameObject.Find("Close ride customization").GetComponent<Button>().onClick.Invoke();
+            GameObject.Find("Compare car").GetComponent<Button>().onClick.Invoke();
 
             _session.SelectVehicle(monster);
+            Check(garage.GetUpgrade(GarageUpgrade.Livery) == 0 &&
+                Array.Exists(GameObject.Find("Compare car").GetComponentsInChildren<Text>(),
+                    label => label.text == "vs. " + garage.vehicles[pickup].shortName + "   ×"),
+                "The monster truck keeps its own livery while comparing with the pickup");
+            GameObject.Find("Compare car").GetComponent<Button>().onClick.Invoke();
             Check(garage.GetUpgrade(GarageUpgrade.Wheels) == 0 && garage.GetUpgrade(GarageUpgrade.Headlights) == 0,
                 "Switching vehicles keeps the pickup's saved upgrades independent");
             garage.SetUpgrade(GarageUpgrade.Wheels, 3);
@@ -278,7 +322,8 @@ namespace CarCrashEditor
                 "Atlas can fit an LED bar and a distinct rally beam profile");
 
             _session.SelectVehicle(pickup);
-            Check(HasWheelFaces(garage, "Split spoke") && garage.GetUpgrade(GarageUpgrade.Headlights) == 1,
+            Check(HasWheelFaces(garage, "Split spoke") && garage.GetUpgrade(GarageUpgrade.Headlights) == 1 &&
+                garage.GetUpgrade(GarageUpgrade.Livery) == 1,
                 "Pickup options reload when the model is reinstantiated");
             RestoreTuningPreferences();
         }

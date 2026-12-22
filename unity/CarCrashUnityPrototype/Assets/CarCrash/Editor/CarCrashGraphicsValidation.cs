@@ -55,7 +55,8 @@ namespace CarCrashEditor
                     foreach(var key in new[]{"CarCrash.Paint","CarCrash.Vehicle","CarCrash.BestImpactScore","CarCrash.ExploredPlaces"})
                     {if(PlayerPrefs.HasKey(key))HadPrefs.Add(key);Prefs[key]=PlayerPrefs.GetInt(key);}
                     Check(QualitySettings.activeColorSpace==ColorSpace.Linear,"The scene uses linear light and physically based surfaces");
-                    foreach(var shaderName in new[]{"CarCrash/AutomotivePaint","CarCrash/CitySurface","CarCrash/ArchitecturalGlass","CarCrash/PalmFoliage","CarCrash/PalmBark","CarCrash/StreetWear","Hidden/CarCrash/CinematicGrade"})
+                    foreach(var shaderName in new[]{"CarCrash/AutomotivePaint","CarCrash/CitySurface","CarCrash/ArchitecturalGlass","CarCrash/PalmFoliage","CarCrash/PalmBark","CarCrash/StreetWear","Hidden/CarCrash/CinematicGrade",
+                        "CarCrash/TireRubber","CarCrash/ShopfrontFinish","CarCrash/ElysianSunsetSky","CarCrash/ShowroomContact"})
                     {
                         var shader=Shader.Find(shaderName);Check(shader!=null&&shader.isSupported,"Rendering shader is present and supported: "+shaderName);
                         if(shader!=null)foreach(var message in ShaderUtil.GetShaderMessages(shader))Check(message.severity.ToString()!="Error","Shader compilation: "+shaderName+" / "+message.message);
