@@ -17,11 +17,23 @@ namespace CarCrash
         private float _nextVisibility;
         private Renderer[] _lettering;
         public bool Instanced { get; set; }
+        public bool hydrant { get; private set; }
+        private bool LightFixture => hydrant || (!shatterGlass && _body.mass <= 45f);
+        internal void ConfigureHydrant(Transform player)
+        {
+            hydrant = true;
+            _player = player;
+            breakSpeedKmh = 14f;
+            minimumBreakImpulse = 85f;
+        }
         private void Awake()
         {
             _body=GetComponent<Rigidbody>();
-            var vehicle=FindFirstObjectByType<ArcadeVehicleController>();
-            if(vehicle!=null)_player=vehicle.transform;
+            if (!hydrant)
+            {
+                var vehicle=FindFirstObjectByType<ArcadeVehicleController>();
+                if(vehicle!=null)_player=vehicle.transform;
+            }
             if(visibleParts==null||visibleParts.Length==0)visibleParts=GetComponentsInChildren<Renderer>();
             var lettering=new System.Collections.Generic.List<Renderer>();
             foreach(var renderer in visibleParts)if(renderer.GetComponent<TextMesh>()!=null)lettering.Add(renderer);
@@ -48,19 +60,31 @@ namespace CarCrash
             if(!MeetsBreakThreshold(speed,collision.impulse.magnitude))return;
             var point=collision.contactCount>0 ? contact.point : transform.position+Vector3.up;
             var direction=collision.rigidbody.linearVelocity;
-            if(shatterGlass)
+            bool lightFixture = LightFixture;
+            if(shatterGlass || lightFixture)
             {
-                // The pane has already absorbed a physics impulse this step. Retain
-                // some forward motion so a sheet of glass doesn't stop the car.
+                // Kinematic fixtures have already absorbed the collision impulse.
                 var inward=collision.rigidbody.position-transform.position;
                 var approach=Vector3.Dot(relative,inward)<0f ? relative : -relative;
                 approach=Vector3.ProjectOnPlane(approach,Vector3.up).normalized;
-                var carry=speed/3.6f*.63f-Vector3.Dot(direction,approach);
+                var carry=speed/3.6f*(lightFixture ? .83f : .63f)-Vector3.Dot(direction,approach);
                 if(carry>0f)collision.rigidbody.linearVelocity+=approach*carry;
+                // A low, initially fixed collider can act like a ramp in the
+                // solver. Limit only the kick added by a breakaway impact.
+                if (lightFixture && vehicle != null && !vehicle.StuntFlight && vehicle.transform.up.y > .85f)
+                {
+                    var car = collision.rigidbody;
+                    var motion = car.linearVelocity;
+                    motion.y = Mathf.Min(motion.y, Mathf.Abs(relative.y) + .32f);
+                    car.linearVelocity = motion;
+                    var spin = car.angularVelocity;
+                    car.angularVelocity = Vector3.ClampMagnitude(new Vector3(spin.x, 0, spin.z), .65f)
+                        + Vector3.up * spin.y;
+                }
                 direction=approach;
             }
             if(direction.sqrMagnitude<.05f)direction=transform.position-collision.rigidbody.position;
-            Release(direction,speed,point);
+            Release(direction,speed,point,collision.rigidbody.transform);
             if(vehicle!=null)
             {
                 var effects=vehicle.GetComponent<VehicleImpactEffects>();
@@ -69,7 +93,7 @@ namespace CarCrash
                 vehicle.GetComponent<CrashScoring>()?.RegisterCityPropBreak(surface,speed);
             }
         }
-        public void Release(Vector3 direction,float impactKmh,Vector3 point)
+        public void Release(Vector3 direction,float impactKmh,Vector3 point,Transform striker = null)
         {
             if(Broken)return;
             Broken=true;ImpactKmh=impactKmh;
@@ -83,6 +107,26 @@ namespace CarCrash
             _body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
             _body.linearVelocity=direction*Mathf.Clamp(impactKmh*.035f,1.4f,4f)+Vector3.up*.35f;
             _body.angularVelocity=Vector3.Cross(Vector3.up,direction)*2.1f;
+            if (LightFixture)
+            {
+                if (hydrant)
+                {
+                    var effects = _player != null ? _player.GetComponent<VehicleImpactEffects>() : null;
+                    HydrantSpray.Burst(transform.parent, transform.position, direction, impactKmh, effects);
+                }
+                var across = Vector3.Cross(Vector3.up, direction);
+                if (striker != null && Vector3.Dot(across, transform.position - striker.position) < 0f) across = -across;
+                _body.linearVelocity = direction * Mathf.Clamp(impactKmh * .085f, 2f, 9f)
+                                     + across * 2.5f + Vector3.up * (hydrant ? 2.7f : 1.15f);
+                _body.angularVelocity = Vector3.Cross(Vector3.up, direction) * 6.6f;
+                if (striker != null)
+                {
+                    var colliders = striker.GetComponentsInChildren<Collider>();
+                    foreach (var fragment in GetComponentsInChildren<Collider>())
+                        foreach (var chassis in colliders)
+                            if (chassis.enabled && !chassis.isTrigger) Physics.IgnoreCollision(fragment, chassis);
+                }
+            }
             foreach(var renderer in visibleParts)
             {
                 if(renderer==null)continue;renderer.forceRenderingOff=false;renderer.enabled=true;

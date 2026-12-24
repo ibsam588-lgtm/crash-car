@@ -16,6 +16,7 @@ namespace CarCrash
         private readonly AnimationState _jog;
         private readonly AnimationState _run;
         private readonly float _walkMetersPerSecond;
+        private readonly float _stride, _phase;
         private AnimationState _playing;
 
         private readonly struct MotionClips
@@ -37,22 +38,21 @@ namespace CarCrash
             }
         }
 
-        public PedestrianGait(Animation animation, AnimationClip walkClip, float walkMetersPerSecond)
+        public PedestrianGait(Animation animation, AnimationClip walkClip, float walkMetersPerSecond, PedestrianAppearance appearance)
         {
             _animation = animation;
+            _phase = appearance.Phase;
+            _stride = appearance.Stride;
             _walkMetersPerSecond = Mathf.Max(.1f, walkMetersPerSecond);
             _walk = AddState(walkClip, "Walk");
-            foreach (var bone in animation.GetComponentsInChildren<Transform>(true))
+            var character = appearance.Character;
+            if (character != null)
             {
-                var separator = bone.name.IndexOf(' ');
-                if (separator <= 0 || !bone.name.Contains("anatomical body.rig")) continue;
-                var character = bone.name[..separator].ToLowerInvariant();
                 if (!Clips.TryGetValue(character, out var clips))
                     Clips.Add(character, clips = new MotionClips(character));
                 _idle = AddState(clips.Idle, "Idle");
                 _jog = AddState(clips.Jog, "Jog");
                 _run = AddState(clips.Run, "Run");
-                break;
             }
 
             SetSpeed(0f);
@@ -71,13 +71,13 @@ namespace CarCrash
         {
             var runThreshold = _playing == _run ? 3.12f : 3.46f;
             var jogThreshold = _playing == _jog ? 1.82f : 2.09f;
-            var state = speed < .15f && _idle != null ? _idle :
+            var state = speed < (_playing == _idle ? .4f : .25f) && _idle != null ? _idle :
                 speed > runThreshold && _run != null ? _run :
                 speed > jogThreshold && _jog != null ? _jog : _walk;
             if (state == null) return;
 
             var pace = state == _run ? RunMetersPerSecond : state == _jog ? JogMetersPerSecond : _walkMetersPerSecond;
-            state.speed = state == _idle ? 1f : Mathf.Clamp(speed / pace, 0f, 1.25f);
+            state.speed = state == _idle ? .93f + _phase * .14f : Mathf.Clamp(speed / (pace * _stride), .38f, 1.25f);
             if (_playing == state) return;
 
             var previous = _playing;
@@ -86,18 +86,23 @@ namespace CarCrash
             if (previous == null || !_animation.IsPlaying(previous.name))
             {
                 _animation.Play(state.name);
+                state.normalizedTime = _phase;
                 return;
             }
-            if (state != _idle && previous != _idle)
-                state.normalizedTime = Mathf.Repeat(previous.normalizedTime, 1f);
-            _animation.CrossFade(state.name, .18f);
+            var phase = state != _idle && previous != _idle ? Mathf.Repeat(previous.normalizedTime, 1f) : _phase;
+            _animation.CrossFade(state.name, .16f);
+            state.normalizedTime = phase;
         }
 
         public void SetVisible(bool visible)
         {
             if (_animation.enabled == visible) return;
             _animation.enabled = visible;
-            if (visible && _playing != null) _animation.Play(_playing.name);
+            if (visible && _playing != null)
+            {
+                _animation.Play(_playing.name);
+                _playing.normalizedTime = _phase;
+            }
         }
 
         public static float FacingSpeed(ref Quaternion heading, Vector3 destination, float pace, float turnRate, float step)

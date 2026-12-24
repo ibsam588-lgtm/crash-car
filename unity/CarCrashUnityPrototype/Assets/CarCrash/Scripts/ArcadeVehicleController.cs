@@ -175,7 +175,7 @@ namespace CarCrash
                 return;
             }
 
-            var steer = _useMobileInput ? _mobileSteer : Input.GetAxis("Horizontal");
+            var steer = _useMobileInput ? _mobileSteer : Input.GetAxisRaw("Horizontal");
             var throttle = _useMobileInput ? _mobileThrottle : Input.GetAxis("Vertical");
             var brake = _useMobileInput ? _mobileBrake : (Input.GetKey(KeyCode.Space) ? 1f : 0f);
             var handbrake = Input.GetKey(KeyCode.LeftShift) ? 1f : 0f;
@@ -191,7 +191,8 @@ namespace CarCrash
                 throttle = 1f;
             }
 
-            CurrentSteer = steer;
+            if (Mathf.Abs(steer) > .05f) _steadyUntil = 0f;
+            CurrentSteer = SteeringResponse.Step(CurrentSteer, steer, SpeedKmh, Time.fixedUnscaledDeltaTime, Steering);
             CurrentThrottle = throttle;
             CurrentBrake = brake;
 
@@ -209,8 +210,7 @@ namespace CarCrash
                 _body.AddForce(transform.forward * (throttle * arcadeDriveAcceleration * torqueFalloff * boostForce), ForceMode.Acceleration);
             }
 
-            var steeringTravel = Mathf.SmoothStep(1.32f, 0.62f, Mathf.InverseLerp(20f, 125f, SpeedKmh));
-            var steerAngle = steer * maxSteerAngle * steeringTravel;
+            var steerAngle = SteeringResponse.WheelFraction(CurrentSteer, SpeedKmh) * maxSteerAngle;
             frontLeftCollider.steerAngle = frontRightCollider.steerAngle = steerAngle;
             if (!StuntFlight && brake < 0.05f && handbrake < 0.05f)
                 AssistLowSpeedTurn(steerAngle);
@@ -273,10 +273,19 @@ namespace CarCrash
 
         private void ResetWheelSpin()
         {
+            frontLeftCollider.steerAngle = frontRightCollider.steerAngle = 0f;
             frontLeftCollider.motorTorque = frontRightCollider.motorTorque = rearLeftCollider.motorTorque = rearRightCollider.motorTorque = 0f;
             // Vehicle swaps can change tire inertia by an order of magnitude.
             // Clear stored angular momentum while the chassis is held at its pose.
             frontLeftCollider.brakeTorque = frontRightCollider.brakeTorque = rearLeftCollider.brakeTorque = rearRightCollider.brakeTorque = 1000000f;
+        }
+
+        public SteeringFeel Steering { get; internal set; } = SteeringFeel.Normal;
+
+        internal void CenterWheels()
+        {
+            CurrentSteer = _mobileSteer = 0f;
+            frontLeftCollider.steerAngle = frontRightCollider.steerAngle = 0f;
         }
 
         private void AssistLowSpeedTurn(float steerAngle)

@@ -37,8 +37,8 @@ namespace CarCrash
                 if (seat == null) return;
                 stage.transform.position = new Vector3(0, 500, 0);
                 seat.SetParent(stage.transform, false);
-                seat.localPosition = new Vector3(0, .024f, .86f);
-                seat.localRotation = Quaternion.Euler(3f, 149f, 0);
+                seat.localPosition = new Vector3(0, .036f, .86f);
+                seat.localRotation = Quaternion.Euler(3f, 155f, 0);
                 foreach (var renderer in seat.GetComponentsInChildren<MeshRenderer>())
                     renderer.gameObject.layer = layer;
                 camera.cullingMask = 1 << layer;
@@ -47,15 +47,27 @@ namespace CarCrash
                 camera.nearClipPlane = .1f;
                 camera.farClipPlane = 2f;
                 camera.orthographic = true;
-                camera.orthographicSize = .193f;
+                camera.orthographicSize = .214f;
                 camera.aspect = 1f;
                 camera.allowHDR = false;
                 camera.targetTexture = source;
-                var key = stage.AddComponent<Light>();
+                // Light the portrait from above and to the side so facial features
+                // retain depth even when the active city lighting is set to night.
+                var softbox = new GameObject("Portrait key");
+                softbox.transform.SetParent(stage.transform, false);
+                softbox.transform.localPosition = new Vector3(-.45f, .44f, .32f);
+                var key = softbox.AddComponent<Light>();
                 key.type = LightType.Point;
                 key.cullingMask = camera.cullingMask;
                 key.range = 2f;
-                key.intensity = 2.6f;
+                key.color = new Color(1f, .94f, .87f);
+                key.intensity = 2.15f;
+                var fill = stage.AddComponent<Light>();
+                fill.type = LightType.Point;
+                fill.cullingMask = camera.cullingMask;
+                fill.range = 2f;
+                fill.intensity = 1.1f;
+                fill.color = new Color(.84f, .92f, 1f);
                 camera.Render();
                 if (_resolve != null) Graphics.Blit(source, _frame, _resolve);
                 else Graphics.Blit(source, _frame);

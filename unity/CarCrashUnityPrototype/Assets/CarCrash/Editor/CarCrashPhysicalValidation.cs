@@ -61,7 +61,7 @@ namespace CarCrashEditor
 
         private static void Attach()
         {
-            _stage = 0; _nextAt = 0; _deadline = EditorApplication.timeSinceStartup + 120;
+            _stage = 0; _nextAt = 0; _deadline = EditorApplication.timeSinceStartup + 210;
             Passed.Clear(); Failed.Clear();
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;
@@ -72,7 +72,7 @@ namespace CarCrashEditor
             try
             {
                 if (EditorApplication.timeSinceStartup > _deadline) throw new TimeoutException("Physical QA timed out at stage " + _stage);
-                if (!EditorApplication.isPlaying || EditorApplication.isCompiling || EditorApplication.timeSinceStartup < _nextAt) return;
+                if (!EditorApplication.isPlaying || EditorApplication.isCompiling || Time.fixedTimeAsDouble < _nextAt) return;
                 switch (_stage)
                 {
                     case 0:
@@ -116,7 +116,7 @@ namespace CarCrashEditor
                         break;
                     case 1:
                         if (_session.Phase != CarCrashHudInput.RunPhase.Driving) return;
-                        _nextAt = EditorApplication.timeSinceStartup + 0.5;
+                        _nextAt = Time.fixedTimeAsDouble + 0.5;
                         _stage = 2;
                         break;
                     case 2:
@@ -125,7 +125,7 @@ namespace CarCrashEditor
                         _forward = _session.vehicle.transform.forward;
                         Hold("Accelerator pedal", true, 1);
                         Hold("Steer left", true, 2);
-                        _nextAt = EditorApplication.timeSinceStartup + 1.2;
+                        _nextAt = Time.fixedTimeAsDouble + 1.2;
                         _stage = 3;
                         break;
                     case 3:
@@ -135,7 +135,7 @@ namespace CarCrashEditor
                             "Held left steering changes the real heading and path");
                         _session.Hud.ReleaseControls();
                         _session.vehicle.RecoverAt(new Vector3(2.3f, 0.12f, -10f), Quaternion.identity);
-                        _nextAt = EditorApplication.timeSinceStartup + 0.5;
+                        _nextAt = Time.fixedTimeAsDouble + 0.5;
                         _stage = 4;
                         break;
                     case 4:
@@ -143,7 +143,7 @@ namespace CarCrashEditor
                         _forward = _session.vehicle.transform.forward;
                         Hold("Accelerator pedal", true, 3);
                         Hold("Steer right", true, 4);
-                        _nextAt = EditorApplication.timeSinceStartup + 1.2;
+                        _nextAt = Time.fixedTimeAsDouble + 1.2;
                         _stage = 5;
                         break;
                     case 5:
@@ -166,14 +166,14 @@ namespace CarCrashEditor
                             }
                         }
                         _session.vehicle.RecoverAt(new Vector3(2.3f, 0.12f, -10f), Quaternion.identity);
-                        _nextAt = EditorApplication.timeSinceStartup + 0.5;
+                        _nextAt = Time.fixedTimeAsDouble + 0.5;
                         _stage = 6;
                         break;
                     case 6:
                         _start = _session.vehicle.transform.position;
                         Hold("Brake pedal", true, 5);
                         Hold("Steer left", true, 6);
-                        _nextAt = EditorApplication.timeSinceStartup + 2.0;
+                        _nextAt = Time.fixedTimeAsDouble + 2.0;
                         _stage = 7;
                         break;
                     case 7:
@@ -192,13 +192,15 @@ namespace CarCrashEditor
                         foreach (var name in SolidNames)
                             foreach (var collider in _cityColliders)
                                 if (collider.name.StartsWith(name, StringComparison.Ordinal)) { _contactTargets.Add(collider); break; }
+                        Check(_contactTargets.Exists(c => c.name.StartsWith("Fire hydrant", StringComparison.Ordinal)),
+                            "The city has a hydrant for the impact test.");
                         foreach (var collider in _cityColliders) collider.enabled = false;
                         _probe = _session.vehicle.gameObject.AddComponent<PhysicalQaContactProbe>();
                         _contactIndex = 0;
                         _palmTrunk = _contactTargets.Find(collider => collider.GetComponentInParent<BreakableCityProp>()?.minimumBreakImpulse > 0f);
                         if (_palmTrunk == null) throw new Exception("No impulse-qualified palm trunk for the weak collision check.");
                         StartContactProbe(_palmTrunk,12f,3.5f);
-                        _nextAt = EditorApplication.timeSinceStartup + 1.1;
+                        _nextAt = Time.fixedTimeAsDouble + 1.1;
                         _stage = 15;
                         break;
                     case 15:
@@ -211,12 +213,18 @@ namespace CarCrashEditor
                     case 8:
                         if (_contactIndex >= _contactTargets.Count) { _stage = 16; break; }
                         StartContactProbe(_contactTargets[_contactIndex]);
-                        _nextAt = EditorApplication.timeSinceStartup + 0.9;
+                        _nextAt = Time.fixedTimeAsDouble + 0.9;
                         _stage = 9;
                         break;
                     case 9:
                         var contactTarget = _contactTargets[_contactIndex];
                         var breakaway=contactTarget.GetComponentInParent<BreakableCityProp>();
+                        if (contactTarget.name.StartsWith("Fire hydrant", StringComparison.Ordinal))
+                        {
+                            var water = Object.FindFirstObjectByType<HydrantSpray>();
+                            Check(breakaway != null && breakaway.hydrant && water != null && water.LiveDroplets > 0,
+                                "A car striking a hydrant starts a live jet of water.");
+                        }
                         if(breakaway!=null)
                         {
                             Check(_probe.Contacted&&breakaway.Broken&&!breakaway.GetComponent<Rigidbody>().isKinematic,
@@ -234,7 +242,7 @@ namespace CarCrashEditor
                     case 16:
                         PrepareStorefrontProbe();
                         _evacuationDeadline=Time.time+5f;
-                        _nextAt=EditorApplication.timeSinceStartup+1.0;
+                        _nextAt=Time.fixedTimeAsDouble+1.0;
                         _stage=17;
                         break;
                     case 17:
@@ -269,7 +277,7 @@ namespace CarCrashEditor
                         Physics.SyncTransforms();
                         _session.vehicle.enabled = false;
                         body.constraints = RigidbodyConstraints.FreezeAll;
-                        _nextAt = EditorApplication.timeSinceStartup + 1.2;
+                        _nextAt = Time.fixedTimeAsDouble + 1.2;
                         _stage = 11;
                         break;
                     case 11:
@@ -291,12 +299,12 @@ namespace CarCrashEditor
                         _forward = crossStreet ? west ? Vector3.left : Vector3.right : Vector3.forward;
                         _session.vehicle.RecoverAt(start,Quaternion.LookRotation(_forward));
                         _start = start;
-                        _nextAt = EditorApplication.timeSinceStartup + .6;
+                        _nextAt = Time.fixedTimeAsDouble + .6;
                         _stage = 13;
                         break;
                     case 13:
                         Hold("Accelerator pedal",true,20);
-                        _nextAt = EditorApplication.timeSinceStartup + 1.5;
+                        _nextAt = Time.fixedTimeAsDouble + 1.5;
                         _stage = 14;
                         break;
                     case 14:

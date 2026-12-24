@@ -14,6 +14,7 @@ namespace CarCrash
 
         private Renderer[] _renderers;
         private PedestrianGait _gait;
+        private PedestrianAppearance _appearance;
         private Rigidbody _car;
         private Vector3[] _escapeRoute = System.Array.Empty<Vector3>();
         private int _waypoint = -1;
@@ -24,13 +25,21 @@ namespace CarCrash
         {
             _car=player!=null ? player.GetComponent<Rigidbody>() : null;
             var animation = GetComponentInChildren<Animation>();
-            if (animation != null && poseClip != null) _gait = new PedestrianGait(animation, poseClip, 1.3f);
+            if (animation != null && poseClip != null)
+            {
+                // Distance culling below already stops distant performers. Keep
+                // hand poses active when a performer enters the camera view.
+                if (IsPerformer) animation.cullingType = AnimationCullingType.AlwaysAnimate;
+                _appearance = new PedestrianAppearance(transform, animation, IsPerformer);
+                _gait = new PedestrianGait(animation, poseClip, 1.3f, _appearance);
+            }
             _renderers=GetComponentsInChildren<Renderer>();
         }
 
         private void Update()
         {
             if(Time.deltaTime<=0f)return;
+            _appearance?.Restore();
             if(_waypoint<0)
             {
                 if(shop!=null && (shop.Evacuating||CarInShop()))
@@ -85,17 +94,10 @@ namespace CarCrash
         private void LateUpdate()
         {
             var distance=player==null ? 0 : (transform.position-player.position).sqrMagnitude;
-            if(IsPerformer&&_waypoint<0&&distance<60*60)
-            {
-                for(var i=0;i<performanceProps.Length;i++)
-                {
-                    var cycle=Mathf.Repeat(Time.time*.88f+i/(float)performanceProps.Length,1f);
-                    var x=Mathf.Lerp(-.38f,.38f,cycle);
-                    if(i%2!=0)x=-x;
-                    var rise=4f*cycle*(1f-cycle);
-                    performanceProps[i].localPosition=new Vector3(x,1.06f+rise*.89f,.46f);
-                }
-            }
+            if (IsPerformer && _waypoint < 0 && distance < 60*60)
+                _appearance?.Juggle(performanceProps);
+            else if (distance < 25*25 && Time.deltaTime > 0f)
+                _appearance?.Look(player, IsFleeing);
             if(Time.unscaledTime<_next)return;_next=Time.unscaledTime+.4f;
             var visible = distance < 90 * 90;
             foreach(var renderer in _renderers)

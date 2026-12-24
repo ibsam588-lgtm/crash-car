@@ -19,6 +19,9 @@ namespace CarCrash
         private CityTrafficSignals _signals;
         private Matrix4x4[] _matrices=new Matrix4x4[1023];
         public int InstanceCount { get; private set; }
+        private CityHydrants _hydrants;
+        private void Awake() => _hydrants = new CityHydrants(this);
+        private void OnDestroy() => _hydrants?.Dispose();
         private void Start()
         {
             var vehicle=FindFirstObjectByType<ArcadeVehicleController>();if(vehicle!=null)_player=vehicle.transform;

@@ -8,7 +8,7 @@ namespace CarCrash
     {
         private GameObject _settings;
         private Button _motionSetting, _centerSetting, _demoSetting;
-        private Text _weatherState, _motionState, _effectsState, _demoState, _settingsHint;
+        private Text _weatherState, _motionState, _steeringState, _effectsState, _demoState, _settingsHint;
         private readonly (Graphic tile, Text label, Graphic icon)[] _lightingOptions = new (Graphic, Text, Graphic)[3];
 #if !UNITY_IOS || UNITY_EDITOR
         private Text _musicState;
@@ -36,7 +36,7 @@ namespace CarCrash
             var width = Mathf.Min(_width - 30f, _portrait ? 450f : 690f);
             var columns = !_portrait && width > 555f ? 2 : 1;
             const float pad = 20f, gap = 9f;
-            var optionCount = 7;
+            var optionCount = 8;
 #if UNITY_IOS && !UNITY_EDITOR
             var adControlsAvailable = iOSAppServices.AdControlsAvailable;
             if (adControlsAvailable) optionCount += 2;
@@ -113,13 +113,18 @@ namespace CarCrash
                 RefreshSettings();
                 if (_home.activeSelf) RefreshHome();
             }, out _weatherState);
+            Option(7, "Steering feel setting", "Steering feel", () =>
+            {
+                _session.CycleSteeringFeel();
+                RefreshSettings();
+            }, out _steeringState);
 
 #if UNITY_IOS && !UNITY_EDITOR
             if (adControlsAvailable)
             {
-                Option(7, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
+                Option(8, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
                 SetText(adPrivacyState, "Options");
-                Option(8, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
+                Option(9, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
                 SetText(reportState, "Report");
             }
 #endif
@@ -204,6 +209,12 @@ namespace CarCrash
             _centerSetting.interactable = motionEnabled && !centering;
             _demoSetting.interactable = home;
             SetText(_motionState, available ? motionEnabled ? "On" : "Off" : "N/A");
+            SetText(_steeringState, _session.vehicle.Steering switch
+            {
+                SteeringFeel.Soft => "Soft",
+                SteeringFeel.Sport => "Sport",
+                _ => "Normal"
+            });
 #if !UNITY_IOS || UNITY_EDITOR
             SetText(_musicState, _session.Soundtrack.MusicEnabled ? "On" : "Off");
 #endif
@@ -212,9 +223,9 @@ namespace CarCrash
             SetText(_weatherState, CoastalDrive.RainEnabled ? "On" : "Off");
             SetText(_demoState, home ? "Replay" : "Home");
             SetText(_settingsHint, centering ? "Keep the phone steady while steering centers."
-                : motionEnabled ? "Hold the phone straight and tap Center tilt. The arrow buttons still steer."
-                : available ? "Turn on motion steering to steer with your phone."
-                : "Use the arrow buttons or a keyboard to steer on this device.");
+                : motionEnabled ? "Hold your phone steady and tap Center tilt. Try Soft for smaller turns."
+                : available ? "Turn on motion steering to tilt. Steering feel also adjusts the arrows."
+                : "Use arrows or a keyboard. Tap Steering feel to adjust turn response.");
         }
     }
 }

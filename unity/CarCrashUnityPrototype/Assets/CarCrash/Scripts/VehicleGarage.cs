@@ -126,8 +126,9 @@ namespace CarCrash
         private void InstallDriver(GarageVehicle spec, bool refresh = false)
         {
             VehicleCabinOccupant.InstallPlayer(transform, spec.id, refresh);
-            if (spec.premium && transform.Find("Cabin driver") is { } driver)
-                driver.localPosition = spec.driverHead;
+            if (transform.Find("Cabin driver") is not { } driver) return;
+            if (spec.premium) driver.localPosition = spec.driverHead;
+            driver.GetComponent<DriverPosture>()?.ResetPose();
         }
 
         public bool TryGetHeadlightLenses(out Vector3 left, out Vector3 right)

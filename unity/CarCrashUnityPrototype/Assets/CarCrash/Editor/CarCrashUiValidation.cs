@@ -194,6 +194,17 @@ namespace CarCrashEditor
                             "The premium tab reveals its own collection and previews a premium model");
                         GameObject.Find("Garage fleet tab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(_session.Garage.Current.id == "roadbreaker", "Returning to Fleet restores its previous selection");
+                        GameObject.Find("Driver style").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        var helmetButton = GameObject.Find("Toggle driver helmet").GetComponent<UnityEngine.UI.Button>();
+                        var originalHelmet = VehicleCabinOccupant.Helmet;
+                        helmetButton.onClick.Invoke();
+                        Check(VehicleCabinOccupant.Helmet != originalHelmet &&
+                            helmetButton.GetComponentInChildren<UnityEngine.UI.Text>().text ==
+                                (VehicleCabinOccupant.Helmet ? "Helmet on" : "Helmet off"),
+                            "The driver helmet toggle changes the saved look and shows its current state");
+                        helmetButton.onClick.Invoke();
+                        Check(VehicleCabinOccupant.Helmet == originalHelmet, "The previous helmet preference can be restored");
+                        GameObject.Find("Leave workshop").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         var readableButtons = true;
                         var uiCanvas = Object.FindFirstObjectByType<Canvas>();
                         foreach (var button in uiCanvas.GetComponentsInChildren<UnityEngine.UI.Button>(true))

@@ -9,6 +9,7 @@ namespace CarCrash
         private const float CabinShade = .79f;
         private const string CharacterKey = "CarCrash.Driver.Character";
         private const string OutfitKey = "CarCrash.Driver.Outfit";
+        private const string HelmetKey = "CarCrash.Driver.Helmet";
         internal static readonly string[] Characters = { "Sam", "Harper", "Maya" };
         internal static readonly string[] Outfits = { "Original", "Lagoon", "Sunset", "Cobalt", "Ivory" };
         internal static readonly Color[] Fabrics =
@@ -19,6 +20,13 @@ namespace CarCrash
         private static readonly GameObject[] Models = new GameObject[Characters.Length];
         public static int Character => Mathf.Clamp(CoastWallet.GetInt(CharacterKey), 0, Characters.Length - 1);
         public static int Outfit => Mathf.Clamp(CoastWallet.GetInt(OutfitKey), 0, Outfits.Length - 1);
+        public static bool Helmet => CoastWallet.GetInt(HelmetKey, 1) != 0;
+
+        internal static void ToggleHelmet()
+        {
+            CoastWallet.SetInt(HelmetKey, Helmet ? 0 : 1);
+            if (!Application.isBatchMode) PlayerPrefs.Save();
+        }
 
         internal static bool SaveLook(int outfit, int character)
         {
@@ -72,8 +80,13 @@ namespace CarCrash
 
         internal static Transform Create(Transform chassis, bool traffic)
         {
-            var character = traffic ? 0 : Character;
-            var outfit = traffic ? 0 : Outfit;
+            // Vary commuters consistently across sessions without advancing the
+            // simulation's random number sequence or changing the player's profile.
+            uint identity = 0;
+            if (traffic)
+                foreach (var letter in chassis.name) identity = unchecked(identity * 31u + letter);
+            var character = traffic ? (int)(identity % (uint)Characters.Length) : Character;
+            var outfit = traffic ? (int)((identity / 7u) % (uint)Outfits.Length) : Outfit;
             if (Models[character] == null)
                 Models[character] = Resources.Load<GameObject>("CabinDrivers/" + Characters[character]);
             if (Models[character] == null) return null;
@@ -97,6 +110,12 @@ namespace CarCrash
                     var material = materials[index];
                     if (material == null || !material.HasProperty(baseColor)) continue;
                     var color = material.GetColor(baseColor);
+                    block.Clear();
+                    if (material.name is "Ped_sam_03" or "Ped_maya_01" or "Ped_harper_01")
+                    {
+                        block.SetFloat("_Glossiness", .21f);
+                        color *= new Color(1.09f, 1.015f, .97f, 1f);
+                    }
                     // Neutralize each garment's baked tint while retaining the original folds and seams.
                     if (outfit != 0) color = material.name switch
                     {
@@ -109,7 +128,8 @@ namespace CarCrash
                     renderer.SetPropertyBlock(block, index);
                 }
             }
-            if (!traffic) DriverHelmet.Fit(seat,character,outfit);
+            if (!traffic && Helmet) DriverHelmet.Fit(seat,character,outfit);
+            if (chassis != null) seat.gameObject.AddComponent<DriverPosture>().Bind(chassis, traffic);
             if (traffic)
             {
                 // A distant occupant is sub-pixel through the glass. Save the extra material passes.
