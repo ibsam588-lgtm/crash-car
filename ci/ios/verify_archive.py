@@ -23,12 +23,19 @@ def load_plist(path):
         return plistlib.load(source)
 
 
-def verify(archive, version, build_number, expect_ads, verify_runtime=False):
-    products = list((archive / "Products" / "Applications").glob("*.app"))
+def verify(archive, version, build_number, expect_ads, verify_runtime=False, *, sdk=None, exported=False):
+    applications = archive / "Payload" if exported else archive / "Products" / "Applications"
+    products = list(applications.glob("*.app"))
     if len(products) != 1:
         raise ValueError("Unity archive must contain exactly one game app")
     app = products[0]
     info = load_plist(app / "Info.plist")
+    built_sdk = info.get("DTSDKName", "")
+    device = re.fullmatch(r"iphoneos(\d+)(?:\.\d+){0,2}", built_sdk)
+    if not device or int(device.group(1)) < 27:
+        raise ValueError(f"Expected an iOS 27+ device SDK, found {built_sdk!r}")
+    if sdk and built_sdk != sdk:
+        raise ValueError(f"Built with {built_sdk}, expected the selected SDK {sdk}")
     expected = {
         "CFBundleIdentifier": BUNDLE,
         "CFBundleDisplayName": "Crash Car: Elysian",
@@ -74,6 +81,7 @@ def verify(archive, version, build_number, expect_ads, verify_runtime=False):
             raise ValueError(f"Apple ITMS-91064 privacy manifest inconsistency in {manifest.relative_to(app)}")
     report = {
         "app": app.name, "bundle": BUNDLE, "version": version, "build_number": build_number,
+        "sdk": built_sdk, "xcode_build": info.get("DTXcodeBuild"), "minimum_os": info["MinimumOSVersion"],
         "ads_enabled": expect_ads, "privacy_manifests": sorted(path.relative_to(app).as_posix() for path in manifests),
         "vendor_privacy_sha256": {
             bundle: hashlib.sha256(manifest.read_bytes()).hexdigest() for bundle, manifest in copied_manifests.items()
@@ -127,5 +135,8 @@ if __name__ == "__main__":
     parser.add_argument("version")
     parser.add_argument("build_number")
     parser.add_argument("--ads", action="store_true")
+    parser.add_argument("--sdk", help="Selected iPhone SDK identifier, e.g. iphoneos27.2")
+    parser.add_argument("--exported", action="store_true", help="Inspect the unpacked signed IPA")
     args = parser.parse_args()
-    verify(args.archive, args.version, args.build_number, args.ads, verify_runtime=True)
+    verify(args.archive, args.version, args.build_number, args.ads, verify_runtime=True,
+           sdk=args.sdk, exported=args.exported)
