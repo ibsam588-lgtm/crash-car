@@ -30,13 +30,24 @@ namespace CarCrash
         private float _releasedAt;
         private Collider _hull;
         private PhysicsMaterial _originalMaterial;
-        private Collider[] _playerContacts;
+        private TrafficDeflection _deflection;
+        private float _hiddenSince, _checkAt;
+        private static readonly Plane[] ViewPlanes = new Plane[6];
+        public bool Nudged { get; private set; }
 
         private void Awake()
         {
             _body = GetComponent<Rigidbody>();
             _hull = GetComponent<Collider>();
             if (_hull != null) _originalMaterial = _hull.sharedMaterial;
+            // Imported traffic uses a shortened collision box around the bodywork.
+            // Its lower face must reach the tyre contact plane when gravity takes over.
+            if (_hull is BoxCollider box && TryGetComponent<TrafficWheelAnimator>(out _))
+            {
+                var clearance = Mathf.Max(0f, box.center.y - box.size.y * .5f);
+                box.center -= Vector3.up * (.5f * clearance);
+                box.size += Vector3.up * clearance;
+            }
             _body.isKinematic = true;
             _body.interpolation = RigidbodyInterpolation.Interpolate;
             _body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
@@ -118,12 +129,15 @@ namespace CarCrash
             float impactKmh,
             int chainDepth)
         {
-            if (_released)
+            if (_released && !Nudged)
             {
                 return false;
             }
 
+            var previous = Nudged ? _body.linearVelocity : velocity.normalized * CurrentCruiseSpeed;
+            Nudged = false;
             _released = true;
+            _hiddenSince = _checkAt = 0f;
             _releasedAt = Time.time;
             ChainDepth = Mathf.Max(0, chainDepth);
             _body.isKinematic = false;
@@ -133,104 +147,85 @@ namespace CarCrash
                 ? striker.linearVelocity
                 : -collisionNormal * (impactKmh / 3.6f);
             var chainTransfer = impactVelocityTransfer * (ChainDepth > 0 ? 0.88f : 1f);
-            var inheritedVelocity = Vector3.Lerp(velocity.normalized * CurrentCruiseSpeed, strikerVelocity, Mathf.Clamp01(chainTransfer));
+            var normal = Vector3.ProjectOnPlane(collisionNormal, Vector3.up).normalized;
+            var inheritedVelocity = previous + Vector3.Project(strikerVelocity - previous, normal) * Mathf.Clamp01(chainTransfer);
             var impactMetersPerSecond = Mathf.Clamp(impactKmh / 3.6f, 3f, 48f);
             inheritedVelocity.x += chainLateralBias * impactMetersPerSecond * 0.34f;
             inheritedVelocity.y = Mathf.Clamp(inheritedVelocity.y, -0.3f, 0.4f);
             // The striker's velocity is already post-contact and can even be
             // pointing backwards. Use the actual closing speed to separate them.
-            var away = ShoveClear(_body, striker, inheritedVelocity, impactMetersPerSecond);
+            var away = _deflection.Begin(_body, striker, collisionNormal, inheritedVelocity, impactMetersPerSecond);
             var impulseDirection = (away + Vector3.up * 0.08f).normalized;
             var impulse = impulseDirection * (_body.mass * impactMetersPerSecond * 0.065f);
             _body.AddForceAtPosition(impulse, contactPoint, ForceMode.Impulse);
 
-            var spinSign = Mathf.Abs(chainLateralBias) > 0.05f
-                ? Mathf.Sign(chainLateralBias)
-                : (GetInstanceID() % 2 == 0 ? 1f : -1f);
-            _body.AddTorque(
-                new Vector3(impactMetersPerSecond * 0.008f, spinSign * impactMetersPerSecond * 0.08f, spinSign * impactMetersPerSecond * 0.018f) * _body.mass,
-                ForceMode.Impulse);
+            // An off-centre hit turns the car around the contact point. Avoid
+            // arbitrary spin on square hits and let the chassis settle naturally.
+            var arm = contactPoint - _body.worldCenterOfMass;
+            float yaw = Vector3.Dot(Vector3.Cross(arm, away), Vector3.up);
+            _body.AddTorque(Vector3.up * (Mathf.Clamp(yaw, -1f, 1f) * impactMetersPerSecond * .065f),
+                ForceMode.VelocityChange);
             return true;
         }
 
-        public void ReleaseForNudge(Rigidbody striker)
+        public void ReleaseForNudge(Rigidbody striker, float closingSpeed = 1f, Vector3 normal = default)
         {
-            if(_released)return;
-            _released=true;ChainDepth=0;_body.isKinematic=false;
+            if (_released || striker == null) return;
+            _released = Nudged = true;
+            ChainDepth = 0;
             _releasedAt = Time.time;
-            _body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
-            // A gentle push should roll a car, rather than drag a flat chassis box.
-            var contact=GetComponent<BoxCollider>();
-            if(striker.TryGetComponent<BoxCollider>(out var chassis))contact.sharedMaterial=chassis.sharedMaterial;
-            ShoveClear(_body, striker, striker.linearVelocity * .65f, 3f);
+            _hiddenSince = _checkAt = 0f;
+            _body.isKinematic = false;
+            _body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            if (_hull != null && striker.TryGetComponent<BoxCollider>(out var chassis))
+                _hull.sharedMaterial = chassis.sharedMaterial;
+            _deflection.Begin(_body, striker, normal, velocity.normalized * CurrentCruiseSpeed, closingSpeed, true);
         }
 
-        internal static Vector3 ShoveClear(Rigidbody target, Rigidbody striker, Vector3 inherited, float speed)
-        {
-            var away = striker != null
-                ? Vector3.ProjectOnPlane(target.worldCenterOfMass - striker.worldCenterOfMass, Vector3.up).normalized
-                : target.transform.forward;
-            if (away.sqrMagnitude < .01f) away = target.transform.forward;
-            var side = Vector3.Cross(Vector3.up, away);
-            // Deflect toward the outside of the avenue, or continue an existing skid.
-            var across = Vector3.Dot(side, inherited);
-            var offset = target.position.x - CityRoadNetwork.Nearest(CityRoadNetwork.AvenueX, target.position.x);
-            var sign = Mathf.Abs(across) > 1f ? Mathf.Sign(across) :
-                Mathf.Abs(offset * side.x) > .1f ? Mathf.Sign(offset * side.x) : (target.GetInstanceID() % 2 == 0 ? 1f : -1f);
-            side *= sign;
-            inherited += away * Mathf.Max(0, Mathf.Clamp(speed * .55f, 3f, 24f) - Vector3.Dot(inherited, away));
-            var slide = Mathf.Clamp(speed * .43f, Mathf.Lerp(3f, 7.3f, Mathf.InverseLerp(3f, 12f, speed)), 11f);
-            inherited += side * Mathf.Max(0, slide - Vector3.Dot(inherited, side));
-            target.linearVelocity = Vector3.ClampMagnitude(inherited, 48f);
-            return away;
-        }
+        internal void PushAside(Rigidbody driver, ArcadeVehicleController controls) =>
+            _deflection.Push(_body, driver, controls);
 
         private void ClearWreck()
         {
-            var age = Time.time - _releasedAt;
-            if (age < .25f) return;
-            // Preserve the initial hit and subsequent car-to-car chains. Only the
-            // player stops colliding with this wreck, so a pileup cannot pin them.
-            if (_playerContacts == null && observer != null && _hull != null)
+            // Keep damage in the scene as long as it can be seen. Do the visibility
+            // and lane checks a few times a second, not every physics tick.
+            if (observer == null || _hull == null || Time.time < _checkAt || Time.time - _releasedAt < 2.5f) return;
+            _checkAt = Time.time + .2f;
+            var camera = Camera.main;
+            if (camera == null) return;
+            GeometryUtility.CalculateFrustumPlanes(camera, ViewPlanes);
+            var bounds = _hull.bounds;
+            bounds.Expand(1.2f);
+            if (bounds.SqrDistance(observer.position) < 14f * 14f || GeometryUtility.TestPlanesAABB(ViewPlanes, bounds))
             {
-                _playerContacts = observer.GetComponentsInChildren<Collider>();
-                for (var i = 0; i < _playerContacts.Length; i++)
-                {
-                    var other = _playerContacts[i];
-                    if (!other.enabled || Physics.GetIgnoreCollision(_hull, other)) _playerContacts[i] = null;
-                    else Physics.IgnoreCollision(_hull, other, true);
-                }
+                _hiddenSince = 0f;
+                return;
             }
-            if (age < 5f && (age < 2.5f || _body.linearVelocity.sqrMagnitude > 1f)) return;
-            if (observer != null)
+            if (_hiddenSince == 0f) _hiddenSince = Time.time;
+            if (Time.time - _hiddenSince < .45f) return;
+            for (var i = 0; i < 8; i++)
             {
-                // Rejoin the original lane beyond the player's immediate view,
-                // using a teleport so CCD cannot manufacture another impact.
-                for (var i = 0; i < 8; i++)
-                {
-                    var position = _startPosition;
-                    var row = i / 2;
-                    position.z = observer.position.z + (i % 2 == 0 ? 140f - row * 10f : -78f + row * 7f);
-                    if (!CityRoadNetwork.InsideWorld(position, 20f) ||
-                        Physics.CheckBox(position + Vector3.up * .85f, new Vector3(1.15f,.46f,3f),
-                            _startRotation, ~0, QueryTriggerInteraction.Ignore)) continue;
-                    ResetAt(position);
-                    return;
-                }
+                var position = _startPosition;
+                var row = i / 2;
+                position.z = observer.position.z + (i % 2 == 0 ? 140f - row * 10f : -78f + row * 7f);
+                var center = position + Vector3.up * .85f;
+                if (!CityRoadNetwork.InsideWorld(position, 20f) ||
+                    GeometryUtility.TestPlanesAABB(ViewPlanes, new Bounds(center, new Vector3(3, 4, 9))) ||
+                    Physics.CheckBox(center, new Vector3(1.25f,.46f,4.5f), _startRotation, ~0, QueryTriggerInteraction.Ignore))
+                    continue;
+                ResetAt(position);
+                return;
             }
-            gameObject.SetActive(false);
+            // If every slot is occupied, keep the car in the pool and try again.
+            _checkAt = Time.time + .8f;
         }
 
         public void ResetTraffic() => ResetAt(_startPosition);
 
         private void ResetAt(Vector3 position)
         {
-            if (_playerContacts != null)
-            {
-                foreach (var other in _playerContacts)
-                    if (other != null) Physics.IgnoreCollision(_hull, other, false);
-                _playerContacts = null;
-            }
+            Nudged = false;
+            _deflection = default;
             GetComponent<TrafficCrashVisual>()?.RestoreDamage();
             if (_hull != null) _hull.sharedMaterial = _originalMaterial;
             _launchAt = Time.time;

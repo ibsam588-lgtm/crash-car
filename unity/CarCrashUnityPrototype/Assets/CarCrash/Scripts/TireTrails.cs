@@ -9,7 +9,7 @@ namespace CarCrash
     {
         private const int Capacity = 512;
         private const float Lifetime = 7f;
-        private struct Contact
+        internal struct Contact
         {
             public bool active;
             public Vector3 point, edge;
@@ -76,16 +76,40 @@ namespace CarCrash
             var slide = Mathf.InverseLerp(.28f, .86f, Mathf.Abs(hit.sidewaysSlip));
             var lockup = wheel.brakeTorque > 0f ? Mathf.InverseLerp(.08f, .65f, Mathf.Abs(hit.forwardSlip)) : 0f;
             var stress = Mathf.Max(slide, lockup) * speed;
+            Deposit(ref tire, index, hit.point, hit.normal, hit.sidewaysDir, hit.forwardDir, wheel.radius, stress);
+        }
+
+        // A released civilian vehicle has no WheelColliders. Reuse the existing
+        // world-space mesh and particle pool instead of allocating one per car.
+        public void SampleSkid(ref Contact tire, Transform wheel, float radius, Rigidbody body)
+        {
+            if (_mesh == null || wheel == null) return;
+            var axis = body.rotation * Vector3.right;
+            float slip = Mathf.Abs(Vector3.Dot(body.GetPointVelocity(wheel.position), axis));
+            float stress = Mathf.InverseLerp(1.8f, 9f, slip);
+            if (stress <= 0 || !Physics.Raycast(wheel.position, Vector3.down, out var hit, radius + .16f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                hit.normal.y < .97f || hit.collider is not MeshCollider || hit.rigidbody != null)
+            {
+                tire = default;
+                return;
+            }
+            Deposit(ref tire, 2, hit.point, hit.normal, axis, body.rotation * Vector3.forward, radius, stress);
+        }
+
+        private void Deposit(ref Contact tire, int index, Vector3 ground, Vector3 normal, Vector3 sideways,
+            Vector3 forward, float radius, float stress)
+        {
             if (stress < .06f && !tire.active) return;
 
             if (index >= 2 && stress > .22f && Time.time >= tire.nextPuff)
             {
                 tire.nextPuff = Time.time + .08f;
-                Puff(hit, stress);
+                Puff(ground, normal, sideways, forward, stress);
             }
 
             // Clear the lane paint while keeping navigation arrows above the rubber.
-            var point = hit.point + Vector3.up * .029f;
+            var point = ground + Vector3.up * .029f;
             var delta = point - tire.point;
             if (!tire.active || delta.sqrMagnitude > 9f)
             {
@@ -100,7 +124,7 @@ namespace CarCrash
                 if (stress < .06f) tire = default;
                 return;
             }
-            var edge = Vector3.Cross(hit.normal, delta).normalized * Mathf.Clamp(wheel.radius * .37f, .095f, .31f);
+            var edge = Vector3.Cross(normal, delta).normalized * Mathf.Clamp(radius * .37f, .095f, .31f);
             if (tire.edge == Vector3.zero) tire.edge = edge;
             if (Vector3.Dot(tire.edge, edge) < 0f) edge = -edge;
             var length = tire.distance + delta.magnitude;
@@ -118,17 +142,17 @@ namespace CarCrash
             tire.strength = opacity;
         }
 
-        private void Puff(WheelHit hit, float stress)
+        private void Puff(Vector3 ground, Vector3 normal, Vector3 sideways, Vector3 forward, float stress)
         {
             // Two low, rolling wisps share the existing capped engine-smoke pool.
-            var curl = Mathf.Sin(Time.time * 23f + hit.point.x);
+            var curl = Mathf.Sin(Time.time * 23f + ground.x);
             for (var i = 0; i < 2; i++)
             {
                 _smoke.Emit(new ParticleSystem.EmitParams
                 {
-                    position = hit.point + hit.normal * (.09f + i * .04f),
-                    velocity = hit.normal * (.3f + i * .34f) + hit.sidewaysDir * (curl * .55f - i * .15f)
-                        - hit.forwardDir * (.38f + i * .34f),
+                    position = ground + normal * (.09f + i * .04f),
+                    velocity = normal * (.3f + i * .34f) + sideways * (curl * .55f - i * .15f)
+                        - forward * (.38f + i * .34f),
                     startLifetime = .68f + .34f * stress,
                     startSize = .21f + .26f * stress + curl * .06f,
                     startColor = new Color(.76f, .78f, .78f, .32f * stress)

@@ -63,10 +63,18 @@ Shader "CarCrash/AutomotivePaint"
             {
                 float3 contact = mul(unity_ObjectToWorld, float4(_ImpactMark.xyz, 1)).xyz;
                 float3 delta = IN.worldPos - contact;
-                half edge = saturate(1 - length(delta) / lerp(.75, 1.42, _ImpactMark.w));
-                half scrape = smoothstep(.76, .97, sin(dot(delta, float3(38, 171, 49)) + sin(delta.x * 81) * .69));
-                abrasion = edge * _ImpactMark.w * lerp(.28, 1, scrape);
-                pigment = lerp(pigment, lerp(half3(.085,.083,.075), half3(.41,.42,.39), scrape), abrasion);
+                // Anchor abrasion to the panel. Fine scratches fade into a dull
+                // patch over distance instead of aliasing into rows of white dots.
+                float3 local = mul((float3x3)unity_WorldToObject, delta);
+                local *= length(delta) * rsqrt(max(dot(local, local), 1e-12));
+                float along = local.x + local.z * .79;
+                float across = local.y + along * .13 + .011 * sin(13 * along);
+                half edge = 1 - smoothstep(.06, lerp(.48, 1.06, _ImpactMark.w), length(delta) + abs(across) * .72);
+                float aa = max(.004, fwidth(across));
+                float gap = min(abs(across + .053), min(abs(across - .027), abs(across - .114 + along * .075)));
+                half scrape = (1 - smoothstep(.003, .009 + aa, gap)) * saturate(.013 / aa);
+                abrasion = edge * _ImpactMark.w * lerp(.36, .84, scrape);
+                pigment = lerp(pigment, lerp(half3(.059,.056,.051), half3(.26,.25,.23), scrape), abrasion);
             }
             // Neutral dielectric highlights keep the pigment beneath the coat
             // distinct from bare coloured metal. StandardSpecular supplies the

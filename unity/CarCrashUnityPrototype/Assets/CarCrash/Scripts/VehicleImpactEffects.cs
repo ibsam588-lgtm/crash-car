@@ -13,6 +13,7 @@ namespace CarCrash
         private ParticleSystem _sparks, _dust, _glass, _smoke;
         private ArcadeVehicleController _vehicle;
         private TireTrails _tireTrails;
+        internal TireTrails Trails => _tireTrails;
         public bool TireTracksActive => _tireTrails?.Active == true;
         private CrashScoring _scoring;
         private VehicleAudio _audio;
@@ -41,8 +42,8 @@ namespace CarCrash
             if (_audio == null) _audio = gameObject.AddComponent<VehicleAudio>();
             var sparksRenderer = _sparks.GetComponent<ParticleSystemRenderer>();
             sparksRenderer.renderMode = ParticleSystemRenderMode.Stretch;
-            sparksRenderer.lengthScale = 2.2f;
-            sparksRenderer.velocityScale = 0.035f;
+            sparksRenderer.lengthScale = 1.5f;
+            sparksRenderer.velocityScale = .018f;
             for (var i = 0; i < _rings.Length; i++)
             {
                 var ring = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -93,14 +94,38 @@ namespace CarCrash
             var closingSpeed = Mathf.Abs(Vector3.Dot(contact.normal, collision.relativeVelocity)) * 3.6f;
             var other = collision.rigidbody;
             var surface = ContactSurface(collision, closingSpeed);
+            var traffic = other != null && other.TryGetComponent<TrafficImpactTarget>(out _);
+            if (traffic)
+            {
+                // A sideswipe has high relative speed but almost no compression. Reserve
+                // the full burst for closing speed, consistent with traffic scoring.
+                speed = closingSpeed;
+                if (closingSpeed < 12f)
+                    ScrapeSparks(contact, collision.relativeVelocity);
+            }
             if (speed < 12f)
             {
                 if (closingSpeed >= 4f) _audio.PlayImpact(surface, speed);
                 return;
             }
-            if (other == null || (other.mass >= 36f && other.GetComponent<TrafficImpactTarget>() == null))
+            if (other == null || (other.mass >= 36f && !traffic))
                 _scoring?.RegisterSceneryDamage(contact.point, closingSpeed);
-            EmitImpact(contact.point, contact.normal, collision.relativeVelocity, speed, surface);
+            EmitImpact(traffic ? TrafficDeflection.ContactCenter(collision) : contact.point,
+                contact.normal, collision.relativeVelocity, speed, surface);
+        }
+
+        private void ScrapeSparks(ContactPoint contact, Vector3 relativeVelocity)
+        {
+            if (Mathf.Abs(contact.normal.y) > .64f) return;
+            var slide = Vector3.ProjectOnPlane(relativeVelocity, contact.normal);
+            var strength = Mathf.InverseLerp(6f, 28f, slide.magnitude);
+            if (strength <= 0f) return;
+            // Trail the moving vehicle along the seam instead of spraying across the windshield.
+            if (_vehicle != null && Vector3.Dot(slide, transform.forward) * _vehicle.ForwardSpeedKmh > 0f)
+                slide = -slide;
+            var direction = slide.normalized * 3f + contact.normal * .55f + Vector3.up * .75f;
+            Emit(_sparks, contact.point, direction, Mathf.RoundToInt(4f + 5f * strength), .019f, .048f,
+                4f + 8f * strength, new Color(1f, .69f, .26f, .95f), .26f);
         }
 
         private static VehicleImpactSurface ContactSurface(Collision collision, float closingSpeed)
@@ -141,13 +166,38 @@ namespace CarCrash
             if (speedKmh >= 52f) ImpactHaptic(strength);
             var origin = point + normal * 0.12f + Vector3.up * 0.12f;
             var direction = normal.normalized + Vector3.up * 0.6f;
-            Emit(_sparks, origin, direction, Mathf.RoundToInt(Mathf.Lerp(24, 170, strength)), 0.035f, 0.075f,
-                Mathf.Lerp(6, 19, strength), new Color(1f, 0.68f, 0.18f, 1f), 0.55f);
-            Emit(_dust, origin, direction, Mathf.RoundToInt(Mathf.Lerp(12, 62, strength)), 0.35f, 0.95f,
-                Mathf.Lerp(1.3f, 4.8f, strength), new Color(0.57f, 0.53f, 0.44f, 0.40f), 1.5f);
+            if (surface == VehicleImpactSurface.Metal)
+            {
+                // Fan hot fragments along the panel seam. The two uneven sprays leave
+                // the struck vehicle readable during slow motion.
+                var seam = Vector3.Cross(Vector3.up, normal).normalized;
+                if (seam.sqrMagnitude < .1f) seam = transform.right;
+                var count = Mathf.RoundToInt(Mathf.Lerp(9, 56, strength));
+                var drift = Vector3.ProjectOnPlane(velocity, normal) * .05f;
+                for (var i = 0; i < count; i++)
+                {
+                    var side = seam * (Random.value < .5f ? 1f : -1f);
+                    var heat = Random.value;
+                    var spark = new ParticleSystem.EmitParams
+                    {
+                        position = point + side * Random.Range(.08f, .82f) + Vector3.up * Random.Range(-.18f, .12f),
+                        velocity = drift + side * (Random.Range(3f, 12f) * (.6f + strength))
+                            + normal * Random.Range(-2.4f, 4.8f) + Vector3.up * Random.Range(-1.3f, 3.8f),
+                        startSize = Mathf.Lerp(.012f, .031f, heat),
+                        startLifetime = Random.Range(.15f, .48f),
+                        startColor = Color.Lerp(new Color(1f, .32f, .055f), new Color(1f, .91f, .67f), heat)
+                    };
+                    _sparks.Emit(spark, 1);
+                }
+            }
+            else if (surface != VehicleImpactSurface.Wood && surface != VehicleImpactSurface.Plastic)
+                Emit(_sparks, origin, direction, Mathf.RoundToInt(Mathf.Lerp(16, 78, strength)), .016f, .04f,
+                    Mathf.Lerp(6, 16, strength), new Color(1f, .68f, .28f, 1f), .42f);
+            Emit(_dust, origin, direction, Mathf.RoundToInt(Mathf.Lerp(12, 42, strength)), .28f, .74f,
+                Mathf.Lerp(1.3f, 4.8f, strength), new Color(.52f, .5f, .46f, .26f), 1.1f);
             if (surface == VehicleImpactSurface.Glass || speedKmh > 40f)
-                Emit(_glass, origin, direction, Mathf.RoundToInt(Mathf.Lerp(8, 65, strength)), 0.025f, 0.10f,
-                    Mathf.Lerp(4, 13, strength), new Color(0.66f, 0.87f, 0.97f, 0.9f), 0.9f);
+                Emit(_glass, origin, direction, Mathf.RoundToInt(Mathf.Lerp(8, 44, strength)), .016f, .066f,
+                    Mathf.Lerp(4, 13, strength), new Color(.78f, .87f, .93f, .72f), .76f);
             var slot = TotalBursts % _rings.Length;
             _ringBorn[slot] = Time.time;
             _ringSize[slot] = Mathf.Lerp(2.8f, 7.5f, strength);

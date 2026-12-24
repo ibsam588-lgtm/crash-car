@@ -18,16 +18,25 @@ namespace CarCrash
 
         private void OnCollisionStay(Collision collision)
         {
-            if(_mover==null||_mover.IsReleased||collision.rigidbody==null)return;
-            var player=collision.rigidbody.GetComponent<ArcadeVehicleController>();
-            if(player==null)return;
-            var direction=player.transform.forward*player.CurrentThrottle;
-            var toTraffic=transform.position-player.transform.position;toTraffic.y=0;
-            var pushing=Mathf.Abs(player.CurrentThrottle)>.2f&&player.CurrentBrake<.1f&&player.SpeedKmh<14f&&Vector3.Dot(direction.normalized,toTraffic.normalized)>.35f;
-            _nudgeSeconds=pushing ? _nudgeSeconds+Time.fixedDeltaTime : 0;
-            if(_nudgeSeconds>.3f)_mover.ReleaseForNudge(collision.rigidbody);
+            if (collision.rigidbody == null || !collision.rigidbody.TryGetComponent<ArcadeVehicleController>(out var player)) return;
+            if (_mover.IsReleased)
+            {
+                _mover.PushAside(collision.rigidbody, player);
+                return;
+            }
+            var direction = player.transform.forward * player.CurrentThrottle;
+            var toTraffic = Vector3.ProjectOnPlane(transform.position - player.transform.position, Vector3.up);
+            bool pushing = Mathf.Abs(player.CurrentThrottle) > .2f && player.CurrentBrake < .1f &&
+                player.SpeedKmh < 14f && Vector3.Dot(direction.normalized, toTraffic.normalized) > .35f;
+            _nudgeSeconds = pushing ? _nudgeSeconds + Time.fixedDeltaTime : 0;
+            if (_nudgeSeconds > .18f) _mover.ReleaseForNudge(collision.rigidbody);
         }
-        private void OnCollisionExit(Collision collision)=>_nudgeSeconds=0;
+
+        private void OnCollisionExit(Collision collision)
+        {
+            if (collision.rigidbody != null && collision.rigidbody.TryGetComponent<ArcadeVehicleController>(out _))
+                _nudgeSeconds = 0;
+        }
 
         private void Awake()
         {
@@ -41,34 +50,38 @@ namespace CarCrash
 
         private void OnCollisionEnter(Collision collision)
         {
-            if (_mover == null || _mover.IsReleased || collision.rigidbody == null)
+            if (_mover == null || (_mover.IsReleased && !_mover.Nudged) || collision.rigidbody == null || collision.contactCount == 0)
             {
                 return;
             }
 
             var player = collision.rigidbody.GetComponent<ArcadeVehicleController>();
             var sourceTraffic = collision.rigidbody.GetComponent<TrafficImpactTarget>();
-            if (player == null && (sourceTraffic == null || !sourceTraffic.IsReleased))
-            {
-                return;
-            }
-
-            var impactKmh = Mathf.Min(collision.relativeVelocity.magnitude * 3.6f, 240f);
-            if(player!=null&&impactKmh<(scoring!=null ? scoring.minimumImpactKmh : 28f)&&Mathf.Abs(player.CurrentThrottle)>.2f&&player.CurrentBrake<.1f)
-            {
-                _mover.ReleaseForNudge(collision.rigidbody);
-                return;
-            }
-            if (impactKmh < minimumImpactKmh || collision.contactCount == 0)
+            if (player == null && (sourceTraffic == null || !sourceTraffic.IsReleased || sourceTraffic._mover.Nudged))
             {
                 return;
             }
 
             var contact = collision.GetContact(0);
+            var center = TrafficDeflection.ContactCenter(collision);
+            var impactKmh = TrafficDeflection.ClosingSpeed(collision);
+            var relativeKmh = Mathf.Min(240f, collision.relativeVelocity.magnitude * 3.6f);
+            if (impactKmh < minimumImpactKmh || (player != null && scoring != null && impactKmh < scoring.minimumImpactKmh))
+            {
+                if (player != null && !_mover.IsReleased && player.CurrentBrake < .1f &&
+                    (Mathf.Abs(player.CurrentThrottle) > .2f || relativeKmh >= 15f))
+                {
+                    _mover.ReleaseForNudge(collision.rigidbody, impactKmh / 3.6f, contact.normal);
+                    if (relativeKmh > 25f)
+                        _crashVisual?.ApplyImpact(center, collision.relativeVelocity, relativeKmh, 0, contact.normal);
+                }
+                return;
+            }
+
             var chainDepth = player != null ? 0 : sourceTraffic.ChainDepth + 1;
             if (!_mover.ReleaseFromImpact(
                     collision.rigidbody,
-                    contact.point,
+                    center,
                     contact.normal,
                     impactKmh,
                     chainDepth))
@@ -80,15 +93,15 @@ namespace CarCrash
             {
                 if (player.CurrentThrottle >= 0f) PushTraffic(collision.rigidbody, contact, collision.relativeVelocity);
                 if (Mathf.Abs(player.CurrentThrottle) > .2f)
-                    RetainDrive(collision.rigidbody, Mathf.Sign(player.CurrentThrottle), contact, collision.relativeVelocity);
+                    RetainDrive(player, collision.rigidbody, Mathf.Sign(player.CurrentThrottle), contact, collision.relativeVelocity);
             }
-            _crashVisual?.ApplyImpact(contact.point, collision.relativeVelocity, impactKmh, chainDepth);
-            scoring?.RegisterTrafficImpact(this, contact.point, collision.relativeVelocity, impactKmh, chainDepth);
+            _crashVisual?.ApplyImpact(center, collision.relativeVelocity, relativeKmh, chainDepth, contact.normal);
+            scoring?.RegisterTrafficImpact(this, center, collision.relativeVelocity, impactKmh, chainDepth);
         }
 
         // The first contact was resolved against a kinematic traffic body. Replace the
         // dead stop with the part of forward momentum a moving opponent would absorb.
-        private void RetainDrive(Rigidbody striker, float direction, ContactPoint contact, Vector3 relative)
+        private void RetainDrive(ArcadeVehicleController player, Rigidbody striker, float direction, ContactPoint contact, Vector3 relative)
         {
             var axis = Vector3.ProjectOnPlane(striker.transform.forward, Vector3.up).normalized * direction;
             var alignment = Vector3.Dot(axis, (_mover.Body.worldCenterOfMass - striker.worldCenterOfMass).normalized);
@@ -99,7 +112,11 @@ namespace CarCrash
             float minimum = Mathf.Clamp(approach * share * .63f, 0f, 17f);
             var outgoing = striker.linearVelocity;
             striker.linearVelocity = outgoing + axis * Mathf.Max(0f, minimum - Vector3.Dot(outgoing, axis));
-            if (alignment > .95f) striker.angularVelocity *= .38f;
+            if (alignment > .95f)
+            {
+                striker.angularVelocity *= .38f;
+                player.RememberStraightApproach();
+            }
         }
 
         private void PushTraffic(Rigidbody striker, ContactPoint contact, Vector3 relativeVelocity)
@@ -131,13 +148,9 @@ namespace CarCrash
             striker.linearVelocity = outgoing + forward * retained;
 
             // Let the heavy nose shoulder the car to the side instead of re-catching it next step.
-            var right = Vector3.Cross(Vector3.up, forward);
-            var offset = Vector3.Dot(toTraffic, right);
-            var side = Mathf.Abs(offset) > .08f ? Mathf.Sign(offset) : (GetInstanceID() % 2 == 0 ? 1f : -1f);
-            var sideways = side * Mathf.Min(4f, closingSpeed * .22f) * push;
             var trafficVelocity = traffic.linearVelocity;
             var forwardTransfer = Mathf.Max(0f, sharedSpeed - Vector3.Dot(trafficVelocity, forward)) * push;
-            traffic.linearVelocity = Vector3.ClampMagnitude(trafficVelocity + forward * forwardTransfer + right * sideways, 48f);
+            traffic.linearVelocity = Vector3.ClampMagnitude(trafficVelocity + forward * forwardTransfer, 48f);
         }
     }
 }

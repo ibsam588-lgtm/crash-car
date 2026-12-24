@@ -12,12 +12,14 @@ namespace CarCrash
         private sealed class Patrol
         {
             public CompetitionCar Car;
-            public Vector3 Center;
-            public float Speed;
+            public Vector3 Center, Offset, YieldOffset;
+            public Quaternion Heading;
+            public float Speed, YieldUntil, SkidAngle;
         }
 
         private readonly Patrol[] _patrols = new Patrol[3];
         private GarageVehicle _interceptor;
+        private Rigidbody _driverBody;
         private int _previousHits, _chaseHits, _active;
         private float _pinned, _unseen, _noticeUntil;
 
@@ -31,6 +33,7 @@ namespace CarCrash
             _previousHits = _game.scoring.Hits;
             _interceptor = Array.Find(_game.Garage.vehicles, car => car.id == "police");
             if (_interceptor == null) return;
+            _driverBody = _game.vehicle.GetComponent<Rigidbody>();
             _patrols[0] = CreateUnit(0);
         }
 
@@ -50,8 +53,11 @@ namespace CarCrash
             if (!CityRoadNetwork.InsideWorld(pose + direction * offset, 12f)) offset = -offset;
             patrol.Center = RoadCenter(pose + direction * offset);
             patrol.Speed = 12f;
+            patrol.Heading = Quaternion.LookRotation(offset > 0f ? -direction : direction);
+            patrol.Offset = Lane(patrol.Heading, index);
+            patrol.YieldUntil = patrol.SkidAngle = 0f;
             patrol.Car.Root.gameObject.SetActive(true);
-            patrol.Car.Move(patrol.Center, Quaternion.LookRotation(offset > 0f ? -direction : direction), 0f, 0f);
+            patrol.Car.Move(patrol.Center + patrol.Offset, patrol.Heading, 0f, 0f);
         }
 
         private void Pursue()
@@ -108,13 +114,15 @@ namespace CarCrash
             var next = NextJunction(unit.Center, target);
             var toCorner = next - unit.Center;
             var remaining = toCorner.magnitude;
-            var root = unit.Car.Root;
-            var rotation = root.rotation;
+            var previous = unit.Center;
+            var rotation = unit.Heading;
             var speed = 0f;
             if (remaining > .001f)
             {
                 var desired = Quaternion.LookRotation(toCorner);
-                rotation = Quaternion.RotateTowards(rotation, desired, 260f * dt);
+                // Wait for the passing car's tail to clear before starting the U-turn.
+                if (Time.time >= unit.YieldUntil || Quaternion.Angle(rotation, desired) < 60f)
+                    rotation = Quaternion.RotateTowards(rotation, desired, 260f * dt);
                 // Leave room behind the player and stagger the supporting units.
                 var lastLeg = next == target;
                 var gap = lastLeg ? 4.8f + 3f * index : 0f;
@@ -128,9 +136,64 @@ namespace CarCrash
                 if (travel <= 0f) unit.Speed = 0f;
             }
             else unit.Speed = 0f;
-            var lane = index == 0 ? .7f : index == 1 ? -2.5f : 3.5f;
-            unit.Car.Move(unit.Center + rotation * Vector3.right * lane, rotation, unit.Speed, dt);
+            unit.Heading = rotation;
+            if (dt > 0f && Time.time >= unit.YieldUntil)
+                AnticipateRam(unit, (unit.Center - previous) / dt);
+
+            // Keep the escape side fixed in world space while turning to pursue.
+            // Rotating a lane offset through 180 degrees would sweep across the driver.
+            var yielding = Time.time < unit.YieldUntil;
+            var goal = yielding ? unit.YieldOffset : Lane(rotation, index);
+            var shift = Vector3.Dot(goal - unit.Offset, rotation * Vector3.right);
+            var yaw = yielding ? Mathf.Clamp(shift * 12f, -21f, 21f) : 0f;
+            unit.SkidAngle = Mathf.MoveTowards(unit.SkidAngle, yaw, dt * 125f);
+            unit.Offset = Vector3.MoveTowards(unit.Offset, goal, dt * (yielding ? 10f : 4f));
+            unit.Car.Move(unit.Center + unit.Offset, rotation * Quaternion.Euler(0f, unit.SkidAngle, 0f), unit.Speed, dt);
         }
+
+        private static Vector3 Lane(Quaternion heading, int index) =>
+            heading * Vector3.right * (index == 0 ? .7f : index == 1 ? -2.5f : 3.5f);
+
+        private void AnticipateRam(Patrol unit, Vector3 patrolVelocity)
+        {
+            var driver = _driverBody.linearVelocity;
+            driver.y = 0f;
+            // A slow or stationary driver can still be pinned by a patrol.
+            if (driver.sqrMagnitude < 1f || _driverBody.position.y > _interceptor.size.y) return;
+            var relative = driver - patrolVelocity;
+            var speed = relative.magnitude;
+            if (speed < 1f) return;
+            var along = relative / speed;
+            var delta = unit.Car.Root.position - _driverBody.position;
+            var gap = Vector3.Dot(delta, along);
+            var size = _game.Garage.Current.size;
+            var length = (size.z + _interceptor.size.z) * .5f;
+            if (gap <= 0f || gap > length + speed * .62f) return;
+
+            var side = Vector3.Cross(Vector3.up, along);
+            var separation = Vector3.Dot(delta, side);
+            var clearance = .55f + HalfSpan(size, _driverBody.rotation, side)
+                + HalfSpan(_interceptor.size, unit.Heading, side);
+            if (Mathf.Abs(separation) >= clearance) return;
+
+            // Choose the nearer shoulder unless that side runs out of pavement.
+            // Even a diagonally aligned interceptor stays inside the narrowest street.
+            var limit = CityRoadNetwork.CrossStreetHalfWidth - _interceptor.size.magnitude * .5f;
+            var sign = Mathf.Sign(separation);
+            var shift = sign * clearance - separation;
+            var aim = unit.Offset + side * shift;
+            if (aim.sqrMagnitude > limit * limit)
+            {
+                var other = aim - side * (sign * 2f * clearance);
+                if (other.sqrMagnitude < aim.sqrMagnitude) aim = other;
+            }
+            unit.YieldOffset = Vector3.ClampMagnitude(aim, limit);
+            unit.YieldUntil = Time.time + Mathf.Clamp((gap + length) / speed + .25f, .8f, 2f);
+        }
+
+        private static float HalfSpan(Vector3 size, Quaternion heading, Vector3 axis) =>
+            .5f * (size.x * Mathf.Abs(Vector3.Dot(heading * Vector3.right, axis)) +
+                   size.z * Mathf.Abs(Vector3.Dot(heading * Vector3.forward, axis)));
 
         private void EndPursuit(bool caught)
         {

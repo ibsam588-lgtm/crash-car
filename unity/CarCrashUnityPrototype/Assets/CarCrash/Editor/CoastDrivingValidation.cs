@@ -13,7 +13,7 @@ namespace CarCrashEditor
     // Run in a dedicated editor process with -batchmode -executeMethod
     // CarCrashEditor.CoastDrivingValidation.Validate (without -quit).
     [InitializeOnLoad]
-    public static class CoastDrivingValidation
+    public static partial class CoastDrivingValidation
     {
         private const string Active = "CarCrash.CoastDrivingQA";
         private const string Folder = "Builds/Validation/";
@@ -29,7 +29,7 @@ namespace CarCrashEditor
         private static TrafficImpactTarget _lead;
         private static Rigidbody _scrap;
         private static Vector3 _origin, _forward;
-        private static int _startHits;
+        private static int _startHits, _startDamage, _chainDamage;
         private static float _lateral;
         private static bool _turned;
         private static int _sceneHandle;
@@ -80,7 +80,10 @@ namespace CarCrashEditor
             _game.SendMessage("OnApplicationFocus", true);
             // Repeatable physics on the actual ramp, independent of traffic signal timing.
             foreach (var car in Object.FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))
+            {
+                if (car.name == "Traffic_Pearl_GT") _prototype = car;
                 car.gameObject.SetActive(false);
+            }
             return true;
         }
 
@@ -139,6 +142,11 @@ namespace CarCrashEditor
             {
                 if (EditorApplication.timeSinceStartup > _deadline) throw new TimeoutException("Stage " + _step);
                 if (!EditorApplication.isPlaying || EditorApplication.isCompiling) return;
+                if (_step >= 16)
+                {
+                    TickTraffic();
+                    return;
+                }
                 switch (_step)
                 {
                     case 0:
@@ -230,6 +238,7 @@ namespace CarCrashEditor
                         _game.Hud.ReleaseControls();
                         _game.vehicle.RecoverAt(new Vector3(2.3f,.14f,-190f),Quaternion.identity);
                         _startHits = _game.scoring.Hits;
+                        _startDamage = _game.scoring.DamageRevision;
                         _since = Time.time;
                         _step = 11;
                         break;
@@ -243,20 +252,29 @@ namespace CarCrashEditor
                             new PointerEventData(EventSystem.current) {pointerId=144},ExecuteEvents.pointerDownHandler);
                         _since = Time.time;
                         _lateral = 0f;
+                        _chainDamage = -1;
                         _step = 12;
                         break;
                     case 12:
+                        // Sample at the chain itself. The car covers another 100 m
+                        // under throttle and may subsequently hit scenery.
+                        if (_chainDamage < 0 && _game.scoring.PeakChainDepth >= 1)
+                            _chainDamage = _game.scoring.DamageRevision - _startDamage;
                         if (_lead != null && _lead.IsReleased)
                             _lateral = Mathf.Max(_lateral,Mathf.Abs(_lead.transform.position.x-2.3f));
                         if (Time.time - _since < 4.6f) return;
                         Check(_game.scoring.Hits >= _startHits + 2 && _game.scoring.PeakChainDepth >= 1,
                             "Rear-end collision still awards a chain impact");
+                        Check(_chainDamage == 1, $"The two-car chain causes one direct damage event ({_chainDamage})");
+                        Check(_game.scoring.DamageRevision == _startDamage + 1 &&
+                            Mathf.Abs(_game.vehicle.transform.position.x - 2.3f) < 2.4f,
+                            $"Holding straight after a pileup avoids a second crash, final position {_game.vehicle.transform.position}");
                         Check(_lateral > 2.1f,
                             $"Struck sedan clears the lane, max lateral movement {_lateral:F1} m");
                         Check(_game.vehicle.transform.position.z > -168f,
                             $"Held gas clears both wrecks without recovery, z={_game.vehicle.transform.position.z:F1}");
                         _game.ReturnHome();
-                        _step = 13;
+                        _step = 16;
                         break;
                     case 13:
                         if (!FindSession()) return;
@@ -296,6 +314,8 @@ namespace CarCrashEditor
                             "Impact Run credits one scrap car exactly once");
                         Check(side > 2f && Vector3.Dot(_game.Mission.VehicleBody.position - _origin, _forward) > 18,
                             $"Impact Run scrap car moves aside by {side:F1} m and the driver continues");
+                        Check(!Physics.GetIgnoreCollision(_scrap.GetComponent<Collider>(), _game.vehicle.GetComponent<BoxCollider>()),
+                            "Impact Run wreck stays solid after scoring");
                         _game.ReturnHome();
                         _step = 8;
                         break;

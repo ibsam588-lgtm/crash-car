@@ -133,6 +133,7 @@ namespace CarCrash
 
         public void ResetForRelaunch(float delaySeconds = 1.15f)
         {
+            _steadyUntil = 0f;
             // The wheel reset suspends telemetry for a quarter second. Publish
             // zero speed immediately so the last slide cannot seed a fresh trail.
             SpeedKmh = CurrentSteer = CurrentThrottle = CurrentBrake = 0f;
@@ -225,6 +226,7 @@ namespace CarCrash
 
             if (!StuntFlight) _body.AddForce(-transform.up * downforce * _body.linearVelocity.magnitude, ForceMode.Force);
             ApplyStability(speedLimit);
+            if (Time.fixedTime < _steadyUntil) SteadyAfterImpact(handbrake);
             ClampVelocity(collisionVelocityCapKmh);
         }
 
@@ -297,6 +299,38 @@ namespace CarCrash
         }
 
         public bool StuntFlight { get; set; }
+        private Vector3 _approach;
+        private float _steadyUntil;
+
+        internal void RememberStraightApproach()
+        {
+            if (Mathf.Abs(CurrentSteer) > .05f || Time.fixedTime < _steadyUntil) return;
+            _approach = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+            _steadyUntil = Time.fixedTime + 1.45f;
+        }
+
+        // Dampen the steering kick of a square-on hit. A turn, lift or brake
+        // immediately gives full control back, even mid-pileup.
+        private void SteadyAfterImpact(float handbrake)
+        {
+            if (Mathf.Abs(CurrentSteer) > .05f || Mathf.Abs(CurrentThrottle) < .2f || CurrentBrake > .05f ||
+                handbrake > .05f || StuntFlight || transform.up.y < .75f)
+            {
+                _steadyUntil = 0f;
+                return;
+            }
+            var angle = Vector3.SignedAngle(Vector3.ProjectOnPlane(transform.forward, Vector3.up), _approach, Vector3.up);
+            if (Mathf.Abs(angle) > 24f)
+            {
+                _steadyUntil = 0f;
+                return;
+            }
+            var spin = _body.angularVelocity;
+            var correction = Mathf.Clamp(angle * Mathf.Deg2Rad * 5f, -.55f, .55f);
+            spin.y = Mathf.Lerp(spin.y, correction, 1f - Mathf.Exp(-16f * Time.fixedDeltaTime));
+            _body.angularVelocity = spin;
+        }
+
         private void ApplyStability(float speedLimit)
         {
             if (StuntFlight) return;

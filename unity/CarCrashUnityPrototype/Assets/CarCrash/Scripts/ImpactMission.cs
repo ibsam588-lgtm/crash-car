@@ -169,12 +169,14 @@ namespace CarCrash
             _body = GetComponent<Rigidbody>();
         }
 
-        private void ClearPlayerContact()
+        private TrafficDeflection _deflection;
+
+        private void OnCollisionStay(Collision collision)
         {
-            if (_mission == null || _mission.VehicleBody == null) return;
-            var hull = GetComponent<Collider>();
-            foreach (var other in _mission.VehicleBody.GetComponentsInChildren<Collider>())
-                if (other.enabled) Physics.IgnoreCollision(hull, other, true);
+            if (_kind != ImpactTargetKind.Wreck || _mission == null || !_mission.Running ||
+                collision.rigidbody != _mission.VehicleBody) return;
+            if (collision.rigidbody.TryGetComponent<ArcadeVehicleController>(out var player))
+                _deflection.Push(_body, collision.rigidbody, player);
         }
 
         private void OnCollisionEnter(Collision collision)
@@ -183,7 +185,11 @@ namespace CarCrash
             var direct = collision.rigidbody == _mission.VehicleBody;
             var source = direct ? null : collision.rigidbody.GetComponent<ImpactCourseTarget>();
             if (!direct && (source == null || !source._credited || source._mission != _mission)) return;
-            var speed = collision.relativeVelocity.magnitude * 3.6f;
+            var speed = _kind == ImpactTargetKind.Wreck
+                ? TrafficDeflection.ClosingSpeed(collision) : collision.relativeVelocity.magnitude * 3.6f;
+            if (_kind == ImpactTargetKind.Wreck && direct && speed < _minimumSpeed && collision.contactCount > 0)
+                _deflection.Begin(_body, collision.rigidbody, collision.GetContact(0).normal,
+                    _body.linearVelocity, speed / 3.6f, true);
             if (speed < _minimumSpeed || !_mission.TryCredit(_kind, !direct)) return;
 
             _credited = true;
@@ -202,10 +208,10 @@ namespace CarCrash
 
             if (_kind == ImpactTargetKind.Wreck)
             {
-                MovingTrafficObstacle.ShoveClear(_body, collision.rigidbody, _body.linearVelocity, speed / 3.6f);
-                // Leave the wreck live for chain hits, but never pin the driver to a barrier.
-                Invoke(nameof(ClearPlayerContact), .25f);
-                Destroy(gameObject, 5f);
+                // This one-off target belongs to the stage. Keep it visible, movable
+                // and solid until the stage is disposed, even after points are banked.
+                _deflection.Begin(_body, collision.rigidbody, collision.GetContact(0).normal,
+                    _body.linearVelocity, speed / 3.6f);
             }
 
             if (_kind != ImpactTargetKind.Cone && speed >= 12f)

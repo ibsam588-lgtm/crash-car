@@ -71,12 +71,14 @@ namespace CarCrash
             LastChainDepth = Mathf.Clamp(chainDepth, 0, 8);
             PeakChainDepth = Mathf.Max(PeakChainDepth, LastChainDepth);
             LastMultiplier = 1f + Mathf.Min(LastChainDepth, 6) * 0.48f + Mathf.Min(Hits - 1, 8) * 0.10f;
-            RegisterDamage(point, impactKmh, impactKmh * 0.08f * (1f + LastChainDepth * 0.10f));
+            // A remote chain earns points but only a direct hit dents the player's car.
+            if (LastChainDepth == 0) RegisterDamage(point, impactKmh, impactKmh * .08f);
             LastImpactKmh = impactKmh;
             LastImpactScore = Mathf.RoundToInt(impactKmh * scorePerKmh * LastMultiplier + LastChainDepth * 520f);
             LastImpactLabel = LastChainDepth > 0 ? $"Chain reaction  x{LastChainDepth + 1}" : "Traffic impact";
             BankHit(LastImpactScore);
-            GetComponent<VehicleImpactEffects>()?.EmitImpact(point, -relativeVelocity.normalized, relativeVelocity, impactKmh);
+            GetComponent<VehicleImpactEffects>()?.EmitImpact(point, -relativeVelocity.normalized, relativeVelocity,
+                impactKmh, VehicleImpactSurface.Metal);
 
             if (LastChainDepth == 0)
             {
