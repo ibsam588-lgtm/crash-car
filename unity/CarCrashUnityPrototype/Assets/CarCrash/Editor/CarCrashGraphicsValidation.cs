@@ -83,7 +83,11 @@ namespace CarCrashEditor
                         if(actor.performanceProps!=null&&actor.performanceProps.Length>0)performers++;
                     }
                     Check(attendants>=10&&performers>0,"Shops have occupants with exit routes and main sidewalks have animated performers");
-                    Check(Object.FindObjectsByType<CityLeashedDog>(FindObjectsSortMode.None).Length>0,"Dog walkers use animated, leashed companions");
+                    var companions = Object.FindObjectsByType<CityLeashedDog>(FindObjectsSortMode.None);
+                    Check(companions.Length>0 && System.Array.TrueForAll(companions, dog =>
+                            dog.leash != null && dog.leash.positionCount == 9 &&
+                            dog.TryGetComponent<SkinnedMeshRenderer>(out var skin) && skin.bones.Length == 15),
+                        "Dog walkers have articulated companions and a continuous leash");
                     var panes=0;
                     foreach(var prop in Object.FindObjectsByType<BreakableCityProp>(FindObjectsSortMode.None))
                         if(prop.shatterGlass&&prop.shop!=null&&prop.GetComponentInChildren<BoxCollider>()!=null)panes++;
@@ -101,6 +105,8 @@ namespace CarCrashEditor
                     var trafficModels=new HashSet<Mesh>();
                     foreach(var car in Object.FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))
                     {
+                        Check(car.TryGetComponent<TrafficWheelAnimator>(out var lamps) && lamps.HasRearLights,
+                            "Traffic rear lights are connected to the brake state of " + car.name);
                         foreach(var filter in car.GetComponentsInChildren<MeshFilter>()){if(filter.sharedMesh!=null){trafficModels.Add(filter.sharedMesh);break;}}
                         var box=car.GetComponent<BoxCollider>();var bounds=car.GetComponentInChildren<MeshRenderer>().bounds;
                         foreach(var renderer in car.GetComponentsInChildren<MeshRenderer>())bounds.Encapsulate(renderer.bounds);

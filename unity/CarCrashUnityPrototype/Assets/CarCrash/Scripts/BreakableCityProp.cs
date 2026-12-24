@@ -84,7 +84,12 @@ namespace CarCrash
                 direction=approach;
             }
             if(direction.sqrMagnitude<.05f)direction=transform.position-collision.rigidbody.position;
-            Release(direction,speed,point,collision.rigidbody.transform);
+            Strike(vehicle,direction,speed,point,collision.rigidbody.transform);
+        }
+        internal void Strike(ArcadeVehicleController vehicle,Vector3 direction,float speed,Vector3 point,Transform striker)
+        {
+            if (Broken) return;
+            Release(direction,speed,point,striker);
             if(vehicle!=null)
             {
                 var effects=vehicle.GetComponent<VehicleImpactEffects>();

@@ -8,7 +8,7 @@ namespace CarCrash
     public sealed partial class RacingHudGraphic : MaskableGraphic
     {
         public enum Shape { Panel, Gauge, Radar, Atmosphere, CityMap, Circle, Icon, CoursePreview, ImpactArt, RaceArt, CoastArt, HomeShade, RaceStripe }
-        public enum Symbol { Play, ArrowLeft, ArrowRight, Map, Camera, Recover, Pause, Garage, Bolt, Plus, Minus, Locate, Lock, Day, Sunset, Night, Sliders, Cloud, Gift, Flag, Network, Guide, Burst, Compass }
+        public enum Symbol { Play, ArrowLeft, ArrowRight, Map, Camera, Recover, Pause, Garage, Bolt, Plus, Minus, Locate, Lock, Day, Sunset, Night, Sliders, Cloud, Gift, Flag, Network, Guide, Burst, Compass, SteerLeft, SteerRight, Shield }
         public Symbol symbol;
         public float cornerRadius=16,strokeWidth=1;
         public Color borderColor=CoastalHudTheme.Border;
@@ -141,6 +141,24 @@ namespace CarCrash
                     L(.34f,.59f,.3f,.9f);L(.3f,.9f,.5f,.71f);L(.5f,.71f,.83f,.88f);
                     L(.83f,.88f,.72f,.58f);L(.72f,.58f,.94f,.39f);L(.94f,.39f,.65f,.4f);
                     L(.65f,.4f,.65f,.12f);L(.65f,.12f,.48f,.29f);L(.48f,.29f,.21f,.13f);break;
+                case Symbol.SteerLeft:
+                case Symbol.SteerRight:
+                    var sign = symbol == Symbol.SteerLeft ? -1 : 1;
+                    for (var i = 0; i < 2; i++)
+                    {
+                        var x = .5f + sign * (i == 0 ? .32f : -.05f);
+                        var tint = i == 0 ? color : new Color(color.r, color.g, color.b, color.a * .52f);
+                        var tip = P(x, .5f);
+                        Line(vh, P(x - sign * .28f, .18f), tip, r.width * .122f, tint);
+                        Line(vh, tip, P(x - sign * .28f, .82f), r.width * .122f, tint);
+                        Disc(vh, tip, r.width * .06f, tint);
+                    }
+                    break;
+                case Symbol.Shield:
+                    L(.12f,.82f,.5f,.94f); L(.5f,.94f,.88f,.82f);
+                    L(.12f,.82f,.18f,.34f); L(.18f,.34f,.5f,.08f);
+                    L(.88f,.82f,.82f,.34f); L(.82f,.34f,.5f,.08f);
+                    break;
                 case Symbol.Play:Triangle(vh,P(.29f,.15f),P(.85f,.5f),P(.29f,.85f),color);break;
                 case Symbol.ArrowLeft:L(.82f,.5f,.18f,.5f);L(.18f,.5f,.48f,.8f);L(.18f,.5f,.48f,.2f);break;
                 case Symbol.ArrowRight:L(.18f,.5f,.82f,.5f);L(.82f,.5f,.52f,.8f);L(.82f,.5f,.52f,.2f);break;
@@ -177,25 +195,21 @@ namespace CarCrash
 
         private void Gauge(VertexHelper vh, Rect r)
         {
-            var center = r.center;
-            var radius = Mathf.Min(r.width, r.height) * .49f;
-            var progress = Mathf.Clamp01(value);
-            var glow = boosting ? CoastalHudTheme.Amber : accent;
-            Disc(vh, center, radius, CoastalHudTheme.Panel);
-            Arc(vh, center, radius - 1, 1, 0, 1, CoastalHudTheme.Border);
-            Arc(vh, center, radius - 5, 6, 0, 1, new Color(.7f, .87f, .8f, .18f));
-            Arc(vh, center, radius - 5, 6, 0, progress, glow);
-            Arc(vh, center, radius - 5, 6, .88f, 1, CoastalHudTheme.Coral);
-            for (var i = 0; i <= 30; i++)
+            Panel(vh, r);
+            const int segments = 16;
+            var step = (r.width - 22f) / segments;
+            var progress = Mathf.Clamp01(value) * segments;
+            for (var i = 0; i < segments; i++)
             {
-                var angle = (225f - i * 9f) * Mathf.Deg2Rad;
-                var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-                var major = i % 5 == 0;
-                Line(vh, center + direction * (radius - 13), center + direction * (radius - (major ? 20 : 16)),
-                    major ? 2 : 1, i / 30f <= progress ? glow : CoastalHudTheme.Border);
+                var hot = i >= segments - 3;
+                var light = hot ? CoastalHudTheme.Coral : boosting ? CoastalHudTheme.Amber : accent;
+                var dim = hot ? new Color(.84f,.34f,.27f,.42f) : new Color(.71f,.84f,.94f,.23f);
+                var tint = Color.Lerp(dim, light, Mathf.Clamp01(progress - i));
+                var left = new Vector2(r.xMin + 10f + step * i, r.yMax - 15f);
+                var right = left + Vector2.right * (step - 1.25f);
+                var rise = new Vector2(2.4f, 5f + i * .18f);
+                Four(vh, left, right, right + rise, left + rise, tint, tint);
             }
-            var tip = (225 - progress * 270) * Mathf.Deg2Rad;
-            Disc(vh, center + new Vector2(Mathf.Cos(tip), Mathf.Sin(tip)) * (radius - 8), 4, CoastalHudTheme.Cream);
         }
 
         private void Radar(VertexHelper vh, Rect r)
@@ -205,7 +219,8 @@ namespace CarCrash
             if (player == null) return;
             var overview=shape==Shape.CityMap;
             var spanX=overview ? CityRoadNetwork.MaxX-CityRoadNetwork.MinX : 240f;
-            var spanZ=overview ? CityRoadNetwork.MaxZ-CityRoadNetwork.MinZ : 240f;
+            // Preserve the angle of turns on the rectangular mini map.
+            var spanZ=overview ? CityRoadNetwork.MaxZ-CityRoadNetwork.MinZ : spanX * inner.height / inner.width;
             var center=overview ? new Vector3(0,0,(CityRoadNetwork.MinZ+CityRoadNetwork.MaxZ)*.5f) : player.position;
             var scale=overview ? Mathf.Min(inner.width/spanX,inner.height/spanZ) : 0;
             Vector2 Map(Vector3 world) => new(inner.center.x+(world.x-center.x)*(overview ? scale : inner.width/spanX),
@@ -254,7 +269,8 @@ namespace CarCrash
                     if((a.x<inner.xMin&&b.x<inner.xMin)||(a.x>inner.xMax&&b.x>inner.xMax)||(a.y<inner.yMin&&b.y<inner.yMin)||(a.y>inner.yMax&&b.y>inner.yMax))continue;
                     a=new Vector2(Mathf.Clamp(a.x,inner.xMin,inner.xMax),Mathf.Clamp(a.y,inner.yMin,inner.yMax));
                     b=new Vector2(Mathf.Clamp(b.x,inner.xMin,inner.xMax),Mathf.Clamp(b.y,inner.yMin,inner.yMax));
-                    Line(vh,a,b,overview ? 3 : 2,accent);
+                    Line(vh,a,b,overview ? 6 : 4,CoastalHudTheme.Ink);
+                    Line(vh,a,b,overview ? 3 : 2.5f,accent);
                 }
             }
             for(var i=0;i<CityRoadNetwork.Places.Length;i++)
@@ -275,7 +291,8 @@ namespace CarCrash
                 }
             }
             var p = Map(player.position);
-            Disc(vh,p,10,new Color(accent.r,accent.g,accent.b,.23f));
+            Disc(vh,p,10,new Color(accent.r,accent.g,accent.b,.38f));
+            Disc(vh,p,7.5f,CoastalHudTheme.Ink);
             var direction = new Vector2(player.forward.x, player.forward.z).normalized;
             var side = new Vector2(-direction.y, direction.x);
             Triangle(vh, p + direction * 7, p - direction * 4 + side * 5, p - direction * 4 - side * 5, Color.white);
@@ -358,19 +375,6 @@ namespace CarCrash
             }
         }
 
-        private static void Arc(VertexHelper vh, Vector2 center, float radius, float thickness, float from, float to, Color tint)
-        {
-            var steps = Mathf.Max(1, Mathf.CeilToInt((to - from) * 100f));
-            for (var i = 0; i < steps; i++)
-            {
-                var a = (225f - Mathf.Lerp(from, to, i / (float)steps) * 270f) * Mathf.Deg2Rad;
-                var b = (225f - Mathf.Lerp(from, to, (i + 1f) / steps) * 270f) * Mathf.Deg2Rad;
-                var da = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-                var db = new Vector2(Mathf.Cos(b), Mathf.Sin(b));
-                Four(vh, center + da * radius, center + db * radius,
-                    center + db * (radius - thickness), center + da * (radius - thickness), tint, tint);
-            }
-        }
 
         private static void CircleArc(VertexHelper vh,Vector2 center,float radius,float thickness,float from,float sweep,Color tint)
         {

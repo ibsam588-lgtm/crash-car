@@ -4,6 +4,8 @@ namespace CarCrash
 {
     internal sealed partial class VehicleDetailKit
     {
+        private VehicleImpactEffects _exhaust;
+
         // All coordinates are in chassis metres, measured at the actual lens
         // surfaces. A combined lamp bound can include the cab roof and indicators.
         private bool FitRear(GarageVehicle spec, Material trim, Material clear, Material alloy)
@@ -26,6 +28,7 @@ namespace CarCrash
 
             void Reverse(float x, float y, float z, float width)
             {
+                LensGlow(x, y, z - .038f, width + .27f, .26f, true);
                 surround.Box(x, y, z + .017f, width + .021f, .056f, .046f, .008f, trim);
                 reverse.Box(x, y, z - .006f, width, .036f, .012f, .005f, clear);
             }
@@ -35,9 +38,14 @@ namespace CarCrash
                 case "roadbreaker":
                 case "police":
                     Registration(spec.id == "police" ? "PD 016" : "EL 30 GT", .628f, -2.062f);
-                    signature.Box(0, 1.042f, -2.147f, .30f, .015f, .016f, .004f, red);
+                    _exhaust?.AddOutlet(-.535f, .204f, -2.197f);
+                    _exhaust?.AddOutlet(-.449f, .204f, -2.197f);
+                    // The centre stop light only illuminates when the brake is pressed.
+                    surround.Box(0, 1.042f, -2.147f, .31f, .021f, .016f, .004f, trim);
+                    LensGlow(0, 1.042f, -2.162f, .55f, .17f, stopOnly: true);
                     foreach (float side in new[] { -1f, 1f })
                     {
+                        LensGlow(side * .517f, .697f, -2.119f, .84f, .36f);
                         // Follow the curve of the coupe's original tinted lenses.
                         Vector3 Lens(float x, float y) => new(side * x, y, -2.102f + .067f * x * x);
                         for (var i = 0; i < 5; i++)
@@ -54,6 +62,7 @@ namespace CarCrash
                     foreach (float side in new[] { -1f, 1f })
                     {
                         Reverse(side * .356f, .695f, -1.851f, .063f);
+                        LensGlow(side * .503f, .697f, -1.849f, .39f, .39f);
                         // The roadster's outboard red lenses are circular and angled.
                         Vector3 Ring(float angle, float radius)
                         {
@@ -77,6 +86,8 @@ namespace CarCrash
                     foreach (float side in new[] { -1f, 1f })
                     {
                         Reverse(side * .891f, lift + .934f, -2.816f, .095f);
+                        LensGlow(side * .856f, lift + 1.071f, -2.84f, .38f, .55f);
+                        LensGlow(side * .887f, lift + .838f, -2.84f, .38f, .31f);
                         signature.Box(side * .843f, lift + 1.067f, -2.811f, .026f, .185f, .022f, .006f, red);
                         signature.Box(side * .889f, lift + 1.148f, -2.811f, .098f, .025f, .022f, .005f, red);
                         for (int i = 0; i < 3; i++)
@@ -89,6 +100,7 @@ namespace CarCrash
                     foreach (float side in new[] { -1f, 1f })
                     {
                         Reverse(side * .566f, .842f, -2.343f, .089f);
+                        LensGlow(side * .589f, .917f, -2.372f, .55f, .31f);
                         signature.Box(side * .589f, .917f, -2.341f, .198f, .023f, .017f, .005f, red);
                     }
                     break;
@@ -122,7 +134,7 @@ namespace CarCrash
             return true;
         }
 
-        private static void FitPremiumValance(AtlasMesh mesh, string id, float z, float deck, Material trim, Material alloy)
+        private void FitPremiumValance(AtlasMesh mesh, string id, float z, float deck, Material trim, Material alloy)
         {
             var bumper = deck - .32f;
             var rally = id == "switchback";
@@ -141,6 +153,7 @@ namespace CarCrash
             foreach (float side in new[] { -1f, 1f })
             {
                 mesh.Box(side * x, deck + y, z + .043f, width, height, .128f, .017f, trim);
+                LensGlow(side * x, deck + y, z - .058f, width * 1.5f + .2f, height * 1.35f + .19f);
                 if (electric)
                 {
                     mesh.Box(side * .542f, bumper, z - .052f, .346f, .016f, .018f, .004f, alloy);
@@ -163,8 +176,9 @@ namespace CarCrash
             }
         }
 
-        private static void ExhaustTip(AtlasMesh mesh, float x, float y, float z, float radius, Material inner, Material rim)
+        private void ExhaustTip(AtlasMesh mesh, float x, float y, float z, float radius, Material inner, Material rim)
         {
+            _exhaust?.AddOutlet(x, y, z - .012f);
             // Rolled metal rim, dark inner sleeve and a recessed cap before
             // the bumper face. The outside sleeve extends into the diffuser.
             Vector3 Point(float angle, float scale, float depth) =>

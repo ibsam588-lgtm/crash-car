@@ -116,6 +116,7 @@ namespace CarCrash
         public void RegisterStunt(int points, string label)
         {
             if (!AwardCityPropPoints || SimulationPaused || points <= 0) return;
+            LastImpactKmh = 0f;
             LastChainDepth = 0;
             LastMultiplier = 1f;
             LastImpactLabel = label;

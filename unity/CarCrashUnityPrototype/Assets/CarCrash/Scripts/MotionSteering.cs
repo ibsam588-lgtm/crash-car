@@ -11,7 +11,9 @@ namespace CarCrash
         public bool Available { get; } = Application.isMobilePlatform && SystemInfo.supportsAccelerometer;
         public bool Enabled { get; private set; }
         public bool Calibrating => Enabled && _response.Calibrating;
+        public bool SignalLost => Enabled && _response.SignalLost;
         public float Value => Enabled ? _response.Tilt : 0f;
+        public float Resolve(bool left, bool right, float dt) => _response.Resolve(left, right, dt);
 
         public MotionSteering()
         {

@@ -8,6 +8,9 @@ namespace CarCrash
     {
         private const string RainKey = "CarCrash.CoastalRain";
         private const float MinimumSpeed = 35f;
+        private const float TrickWindow = .59f;
+        public float TrickRemaining => Airborne && _axis == Vector3.zero
+            ? Mathf.Clamp01(1f - _airTime / TrickWindow) : 0f;
         private const float TrickDuration = .77f;
         private static bool? _rainEnabled;
         public static bool RainEnabled => _rainEnabled ??= CoastWallet.GetInt(RainKey) == 1;
@@ -88,9 +91,9 @@ namespace CarCrash
                 var p = deck.InverseTransformPoint(_body.position);
                 if (p.z < -33 || p.z > StuntRamps.Length + .8f || Mathf.Abs(p.x) > .48f ||
                     Vector3.Dot(deck.forward, _car.transform.forward) < .82f) continue;
-                Hint = p.z < 0 ? "Jump ahead  /  35+ km/h" : "Launch  /  Tap Nitro in air";
-                if (p.z >= StuntRamps.Length - 1.4f && p.y > .6f && p.y < 2.15f &&
-                    Vector3.Dot(_body.linearVelocity, deck.forward) * 3.6f >= MinimumSpeed)
+                var ready = Vector3.Dot(_body.linearVelocity, deck.forward) * 3.6f >= MinimumSpeed;
+                Hint = !ready ? "Reach 35 km/h to jump" : "Ramp ahead   •   Hit Trick after takeoff";
+                if (p.z >= StuntRamps.Length - 1.4f && p.y > .6f && p.y < 2.15f && ready)
                 {
                     Launch();
                 }
@@ -117,14 +120,14 @@ namespace CarCrash
             velocity.y = Mathf.Lerp(7.1f, 8.4f, Mathf.InverseLerp(35, 125, _car.SpeedKmh));
             _body.linearVelocity = velocity;
             _body.angularVelocity = Vector3.zero;
-            Hint = "Tap Trick  /  Steer to roll";
+            Hint = "Trick to spin   •   Steer + Trick to roll";
             if (_car.BoostActive) Trick();
         }
 
         // Nitro selects a flat spin. Steering at the same time selects a left/right roll.
         public void Trick()
         {
-            if (!Airborne || !Driving || _axis != Vector3.zero || _airTime > .59f) return;
+            if (!Driving || TrickRemaining <= 0f) return;
             var steer = _car.CurrentSteer;
             _axis = Mathf.Abs(steer) > .2f ? -Mathf.Sign(steer) * Vector3.forward : Vector3.up;
             _trickStart = Mathf.Max(.12f, _airTime);
@@ -159,7 +162,7 @@ namespace CarCrash
                 rotation *= Quaternion.AngleAxis(Mathf.SmoothStep(0, 360, phase), _axis);
                 _completed = phase >= 1;
             }
-            if (_completed || (_axis == Vector3.zero && _airTime > .59f)) Hint = "Stick the landing";
+            if (_completed || (_axis == Vector3.zero && _airTime >= TrickWindow)) Hint = "Stick the landing";
             _body.angularVelocity = Vector3.zero;
             _body.MoveRotation(rotation);
             if (_body.position.y < .85f && _body.linearVelocity.y < -5)
@@ -178,9 +181,10 @@ namespace CarCrash
             var label = !_completed ? "Clean jump" : _axis == Vector3.up ? "360 spin" : "Barrel roll";
             var points = 100 + Mathf.RoundToInt(metres) * 12 + (_completed ? 450 : 0);
             StuntPoints += points;
-            _game.scoring.RegisterStunt(points, label);
+            // The score receipt already shows the points. Include distance there
+            // and release the centre banner for the next navigation instruction.
+            _game.scoring.RegisterStunt(points, $"{label}  {metres:0} m");
             ResetJump();
-            Hint = $"{label}  /  {metres:0} m  +{points}";
             _hintUntil = Time.time + 2;
         }
 

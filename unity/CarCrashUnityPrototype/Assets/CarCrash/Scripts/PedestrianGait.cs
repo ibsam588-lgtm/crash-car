@@ -11,6 +11,7 @@ namespace CarCrash
         private static readonly Dictionary<string, MotionClips> Clips = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly Animation _animation;
+        private readonly PedestrianAppearance _appearance;
         private readonly AnimationState _idle;
         private readonly AnimationState _walk;
         private readonly AnimationState _jog;
@@ -41,6 +42,7 @@ namespace CarCrash
         public PedestrianGait(Animation animation, AnimationClip walkClip, float walkMetersPerSecond, PedestrianAppearance appearance)
         {
             _animation = animation;
+            _appearance = appearance;
             _phase = appearance.Phase;
             _stride = appearance.Stride;
             _walkMetersPerSecond = Mathf.Max(.1f, walkMetersPerSecond);
@@ -69,6 +71,7 @@ namespace CarCrash
 
         public void SetSpeed(float speed)
         {
+            _appearance.Speed = speed;
             var runThreshold = _playing == _run ? 3.12f : 3.46f;
             var jogThreshold = _playing == _jog ? 1.82f : 2.09f;
             var state = speed < (_playing == _idle ? .4f : .25f) && _idle != null ? _idle :

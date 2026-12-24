@@ -11,25 +11,32 @@ namespace CarCrash
         private const float CalibrationSeconds = .35f;
         private const float DeadZoneDegrees = 3.5f;
         private float _sampleTime, _neutral, _angle, _missingTime;
-        private float _previous, _older;
+        private const float HandoffSeconds = .22f;
+        private float _previous, _older, _handoff, _arrow;
+        private bool _touching;
 
         public float Tilt { get; private set; }
         public bool Calibrating => _sampleTime < CalibrationSeconds;
+        public bool SignalLost => _missingTime >= .12f;
 
         public void Center()
         {
             _sampleTime = _neutral = _angle = _missingTime = _previous = _older = Tilt = 0f;
+            _handoff = 0f;
+            _touching = false;
         }
 
         public void Sample(Vector3 gravity, float elapsed, SteeringFeel feel)
         {
             // Dropped frames and bumps must not move the wheel to full lock.
+            if (!float.IsFinite(elapsed) || elapsed <= 0f) return;
             var magnitude = gravity.magnitude;
             if (!float.IsFinite(magnitude) || magnitude < .72f || magnitude > 1.28f)
             {
                 _missingTime += elapsed;
-                if (_missingTime >= .12f)
+                if (SignalLost)
                 {
+                    if (Calibrating) _sampleTime = 0f;
                     Tilt = 0f;
                     _angle = _previous = _older = _neutral;
                 }
@@ -37,11 +44,13 @@ namespace CarCrash
             }
             _missingTime = 0f;
             float dt = Mathf.Clamp(elapsed, 0f, .05f);
-            if (dt <= 0f) return;
-
-            // Work in degrees relative to the user's grip, so the same physical
-            // rotation in either direction produces the same command.
-            var degrees = Mathf.Asin(Mathf.Clamp(gravity.x / magnitude, -1f, 1f)) * Mathf.Rad2Deg;
+            // A wheel turn on a partly reclined phone produces less sideways
+            // gravity. Use screen-plane roll, fading to side tilt for a flat
+            // phone where roll becomes undefined and amplifies sensor noise.
+            float bank = Mathf.Asin(Mathf.Clamp(gravity.x / magnitude, -1f, 1f)) * Mathf.Rad2Deg;
+            float roll = Mathf.Atan2(gravity.x, Mathf.Abs(gravity.y)) * Mathf.Rad2Deg;
+            float pitch = Mathf.Abs(gravity.z) / magnitude;
+            float degrees = Mathf.Lerp(roll, bank, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.65f, .91f, pitch)));
             if (Calibrating)
             {
                 if (Mathf.Abs(degrees - _neutral) > 4f) _sampleTime = 0f;
@@ -58,11 +67,35 @@ namespace CarCrash
             // Smooth small changes more than deliberate countersteering.
             var delta = median - _angle;
             var rate = Mathf.Lerp(11f, 23f, Mathf.InverseLerp(2f, 14f, Mathf.Abs(delta)));
+            // Settle on neutral sooner than a held turn. Otherwise a small
+            // correction keeps pulling for several frames after straightening.
+            if (Mathf.Abs(median - _neutral) <= DeadZoneDegrees) rate = 27f;
             _angle += Mathf.Clamp(delta, -18f, 18f) * (1f - Mathf.Exp(-rate * dt));
             var offset = _angle - _neutral;
             var lockAngle = feel == SteeringFeel.Soft ? 37f : feel == SteeringFeel.Sport ? 25f : 31f;
             var range = Mathf.InverseLerp(DeadZoneDegrees, lockAngle, Mathf.Abs(offset));
             Tilt = Mathf.Sign(offset) * range * (.48f + .52f * range);
+        }
+
+        public float Resolve(bool left, bool right, float dt)
+        {
+            if (left || right)
+            {
+                _touching = true;
+                _arrow = left == right ? 0f : left ? -1f : 1f;
+                return _arrow;
+            }
+            // An arrow may be correcting an unintended tilt. Let the player
+            // straighten their grip before a held tilt steers the car again.
+            if (_touching)
+            {
+                _touching = false;
+                _handoff = _arrow * Tilt > 0f ? 0f : HandoffSeconds;
+            }
+            if (_handoff <= 0f) return Tilt;
+            var weight = Mathf.SmoothStep(0f, 1f, 1f - _handoff / HandoffSeconds);
+            _handoff = Mathf.Max(0f, _handoff - dt);
+            return Tilt * weight;
         }
 
         public static float Step(float current, float target, float speedKmh, float dt, SteeringFeel feel)

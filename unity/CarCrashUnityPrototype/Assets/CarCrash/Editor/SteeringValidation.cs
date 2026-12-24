@@ -21,10 +21,12 @@ namespace CarCrashEditor
             {
                 var response = new SteeringResponse();
                 var dt = 1f / fps;
-                void Feed(float degrees, int frames)
+                void Feed(float degrees, int frames, float recline = 0f)
                 {
                     var radians = degrees * Mathf.Deg2Rad;
-                    var sample = new Vector3(Mathf.Sin(radians), -Mathf.Cos(radians), 0f);
+                    var plane = Mathf.Cos(recline * Mathf.Deg2Rad);
+                    var sample = new Vector3(Mathf.Sin(radians) * plane, -Mathf.Cos(radians) * plane,
+                        -Mathf.Sin(recline * Mathf.Deg2Rad));
                     for (int i = 0; i < frames; i++) response.Sample(sample, dt, feel);
                 }
 
@@ -49,6 +51,43 @@ namespace CarCrashEditor
                 Require(response.Calibrating && response.Tilt == 0f, "Rotation must discard the old neutral");
                 Feed(-15f, fps / 2);
                 Require(!response.Calibrating && response.Tilt == 0f, "New orientation must re-centre");
+
+                response.Center();
+                Feed(12f, fps / 2, 38f);
+                Feed(30f, fps, 38f);
+                Require(Mathf.Abs(response.Tilt - right) < .001f, "Reclining the phone must preserve steering travel");
+                Require(response.Resolve(true, false, dt) == -1f, "Arrows must override opposite tilt");
+                Require(response.Resolve(false, false, dt) == 0f, "Release must not snap into an opposite turn");
+                float last = 0f;
+                for (int i = 0; i < fps / 3; i++)
+                {
+                    float value = response.Resolve(false, false, dt);
+                    Require(value >= last && value <= response.Tilt && value - last < .17f,
+                        "Arrow release must restore tilt progressively");
+                    last = value;
+                }
+                Require(last == response.Tilt, "Tilt must regain full authority after the handoff");
+                Require(response.Resolve(false, true, dt) == 1f && response.Resolve(false, false, dt) == response.Tilt,
+                    "Matching touch and tilt must preserve the turn");
+                Require(response.Resolve(true, true, dt) == 0f, "Opposing arrows must cancel");
+                Feed(12f, Mathf.CeilToInt(.13f * fps), 38f);
+                Require(response.Tilt == 0f, "Returning to neutral must settle quickly");
+
+                response.Center();
+                Feed(0f, fps / 4);
+                for (var i = 0; i < fps / 4; i++) response.Sample(Vector3.zero, dt, feel);
+                Require(response.SignalLost, "A sensor outage must be visible to the player");
+                Feed(0f, fps / 5);
+                Require(!response.SignalLost && response.Calibrating, "Calibration needs uninterrupted valid samples");
+                Feed(0f, fps / 2);
+                response.Sample(new Vector3(float.NaN, 0f, 0f), dt, feel);
+                response.Sample(Vector3.up, float.NaN, feel);
+                Require(!response.Calibrating && !response.SignalLost && response.Tilt == 0f,
+                    "One bad frame must neither disable nor corrupt motion steering");
+                response.Center();
+                Feed(0f, fps / 2, 90f);
+                Feed(50f, fps / 3, 89f);
+                Require(response.Tilt == 0f, "Face-up grip must not amplify sensor noise");
             }
 
             foreach (var speed in new[] { 0f, 30f, 90f, 160f })

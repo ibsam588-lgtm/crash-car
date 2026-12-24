@@ -18,7 +18,7 @@ namespace CarCrash
 
         private static CityLightingRig _active;
         private readonly List<(Light light, Color color, float intensity, Quaternion rotation)> _dayLights = new();
-        private Material _daySky, _nightSky, _sunsetSky;
+        private Material _daySky, _coastalSky, _nightSky, _sunsetSky;
         private Texture2D _cloudNoise;
         private Color _dayFog;
         private float _dayDensity, _dayReflection;
@@ -48,6 +48,14 @@ namespace CarCrash
             // explicitly so the shaded street and metallic bodywork also light in WebGL.
             _active = this;
             _daySky = RenderSettings.skybox;
+            var daylight = Resources.Load<Shader>("ElysianDaySky");
+            if (daylight != null && daylight.isSupported && _daySky != null && _daySky.HasProperty("_MainTex"))
+            {
+                if (_coastalSky == null) _coastalSky = new Material(daylight) { name = "Elysian daylight" };
+                _coastalSky.SetTexture("_MainTex", _daySky.GetTexture("_MainTex"));
+                _coastalSky.SetVector("_SunDirection", RenderSettings.sun != null ?
+                    -RenderSettings.sun.transform.forward : Vector3.up);
+            }
             _dayFog = RenderSettings.fogColor;
             _dayDensity = RenderSettings.fogDensity;
             _dayReflection = RenderSettings.reflectionIntensity;
@@ -222,7 +230,8 @@ namespace CarCrash
             var sunset = time == TimeOfDay.Sunset;
             RenderSettings.ambientMode = AmbientMode.Custom;
             RenderSettings.ambientProbe = sunset ? _sunsetAmbient : night ? _nightAmbient : _dayAmbient;
-            RenderSettings.skybox = sunset ? SunsetSky() : night && _nightSky != null ? _nightSky : _daySky;
+            RenderSettings.skybox = sunset ? SunsetSky() : night && _nightSky != null ?
+                _nightSky : (_coastalSky != null ? _coastalSky : _daySky);
             RenderSettings.fogColor = sunset ? new Color(.79f, .56f, .49f) : night ? new Color(.128f, .174f, .252f) : _dayFog;
             RenderSettings.fogDensity = sunset ? .0042f : night ? .0037f : _dayDensity;
             RenderSettings.reflectionIntensity = _dayReflection * (sunset ? .84f : night ? .57f : 1f);
@@ -256,12 +265,14 @@ namespace CarCrash
             if (_active == this)
             {
                 Apply(TimeOfDay.Day);
+                RenderSettings.skybox = _daySky;
                 _active = null;
             }
         }
 
         private void OnDestroy()
         {
+            if (_coastalSky != null) Destroy(_coastalSky);
             if (_nightSky != null) Destroy(_nightSky);
             if (_sunsetSky != null) Destroy(_sunsetSky);
             if (_cloudNoise != null) Destroy(_cloudNoise);

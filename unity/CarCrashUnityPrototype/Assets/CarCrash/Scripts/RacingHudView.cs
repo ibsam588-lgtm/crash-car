@@ -35,7 +35,8 @@ namespace CarCrash
         private float _width;
         private float _height;
         private float _displaySpeed;
-        private float _displayScore;
+        private static readonly Color InstrumentGlass = new Color32(10, 21, 37, 226);
+        private static readonly Color InstrumentRim = new Color32(171, 208, 237, 63);
         private GameObject _home, _help, _briefing, _showroom, _race, _controls, _pause, _results, _missionResults, _countdown, _map, _missionMap;
         private Text _modeCaption, _scoreCaption;
         private Text _score, _timer, _speed, _gear, _boostLabel, _eventLabel;
@@ -252,7 +253,7 @@ namespace CarCrash
             Chip(panel.transform,"Quick start",26,24,122,TileColor,Accent);
             Label(panel.transform,"Take the wheel.",26,76,w-52,48,32,White);
             var controls = Application.isMobilePlatform
-                ? "Hold Gas and use the steering arrows.\nSwitch to tilt steering in Settings.\nUse Brake to stop or Rev to back up.\nTap Nitro to boost or Map to explore.\nTap Unstuck to get back on the road."
+                ? "Hold Gas and use the steering arrows.\nSwitch to tilt steering in Settings.\nUse Brake to stop or Rev to back up.\nTap Nitro to boost or Map to explore.\nTap the reset arrow by Pause to recover."
                 : _compactWide
                     ? "W  Drive     A / D  Steer     Q  Reverse\nSpace  Brake     B  Nitro     C  Camera\nM  City map     R  Unstuck     P  Pause"
                     : "W / arrows     Accelerate\nA / D                Steer\nQ / Rev             Reverse\nSpace / Brake   Stop\nB                        Nitro\nC                        Camera\nM                       City map\nR                        Unstuck";
@@ -274,36 +275,56 @@ namespace CarCrash
             var right = _width - pad;
             const float top = 14f, gap = 8f, keyGap = 5f;
             var available = _width - 2f * pad;
-            var key = Mathf.Clamp((available - 184f) * .25f, 34f, 46f);
-            var keyHeight = Mathf.Max(46f, Units(40));
+            var mobile = Application.isMobilePlatform;
+            var roomy = mobile && !_portrait && !_compactWide;
+            var key = Mathf.Clamp((available - 184f) * .25f, 34f, roomy ? 58f : 46f);
+            var keyHeight = Mathf.Max(roomy ? 60f : 46f, Units(40));
             var actionsX = right - 4 * key - 3 * keyGap;
-            var panelWidth = Mathf.Min(214f, actionsX - pad - gap);
+            var panelWidth = Mathf.Min(Mathf.Max(214f,Units(158f)), actionsX - pad - gap);
             var headerHeight = Mathf.Max(52f, keyHeight);
             var column = panelWidth * .5f;
-            var panel = Shape(root, "Drive status card", pad, top, panelWidth, headerHeight, RacingHudGraphic.Shape.Panel, NightPanel);
+            var panel = Shape(root, "Drive status card", pad, top, panelWidth, headerHeight, RacingHudGraphic.Shape.Panel, InstrumentGlass);
+            panel.borderColor = InstrumentRim;
             panel.cornerRadius = 13;
-            _modeCaption = FitLine(Label(panel.transform, "", 10, 4, column - 15, 17, 12, Accent), 10);
-            _timer = FitLine(Label(panel.transform, "00:00", 10, 19, column - 15, 28, 21, White), 13);
+            float captionHeight = Mathf.Max(17f, (headerHeight - 10f) * .39f);
+            float valueY = 4f + captionHeight;
+            float valueHeight = headerHeight - valueY - 4f;
+            _modeCaption = FitLine(Label(panel.transform, "", 10, 4, column - 15, captionHeight, 12, Accent), 10);
+            _timer = FitLine(Label(panel.transform, "00:00", 10, valueY, column - 15, valueHeight, 21, White), 13);
             Solid(panel.transform, "Score divider", column, 11, 1, headerHeight - 22, BorderColor);
-            _scoreCaption = FitLine(Label(panel.transform, "", column + 9, 4, column - 16, 17, 12, Muted), 10);
-            _score = FitLine(Label(panel.transform, "0", column + 9, 19, column - 16, 28, 21, White), 12);
+            _scoreCaption = FitLine(Label(panel.transform, "", column + 9, 4, column - 16, captionHeight, 12, Muted), 10);
+            _score = FitLine(Label(panel.transform, "0", column + 9, valueY, column - 16, valueHeight, 21, White), 12);
             _streakFill = Meter(panel.transform, "Streak time", column + 9, headerHeight - 6, column - 20, 2, CoastalHudTheme.Amber);
 
             var actionY = top + (headerHeight - keyHeight) * .5f;
-            var step = key + keyGap;
-            IconAction(root, "Change camera", "", RacingHudGraphic.Symbol.Camera, actionsX, actionY, key, keyHeight, _session.CycleCamera);
-            IconAction(root, "Open city map", "", RacingHudGraphic.Symbol.Map, actionsX + step, actionY, key, keyHeight, _session.ToggleMap);
-            IconAction(root, "Recover vehicle", "", RacingHudGraphic.Symbol.Recover, actionsX + 2 * step, actionY, key, keyHeight, _session.RecoverVehicle);
-            IconAction(root, "Pause", "", RacingHudGraphic.Symbol.Pause, actionsX + 3 * step, actionY, key, keyHeight, _session.PauseRun);
+            var tray = Shape(root, "Drive tools", actionsX, actionY, right - actionsX, keyHeight, RacingHudGraphic.Shape.Panel, InstrumentGlass);
+            tray.cornerRadius = 13;
+            tray.borderColor = InstrumentRim;
+            var step = (right - actionsX) * .25f;
+            void Tool(int index, string name, RacingHudGraphic.Symbol icon, UnityAction action)
+            {
+                var button = IconAction(tray.transform, name, "", icon, step * index, 0, step, keyHeight, action);
+                var surface = (RacingHudGraphic)button.targetGraphic;
+                surface.color = index == 3 ? new Color(.5f,.84f,1f,.12f) : Color.clear;
+                surface.strokeWidth = 0;
+                if (index > 0)
+                    Solid(tray.transform, "Separator", step * index, keyHeight * .3f, 1, keyHeight * .4f, InstrumentRim);
+            }
+            Tool(0, "Change camera", RacingHudGraphic.Symbol.Camera, _session.CycleCamera);
+            Tool(1, "Open city map", RacingHudGraphic.Symbol.Map, _session.ToggleMap);
+            Tool(2, "Recover vehicle", RacingHudGraphic.Symbol.Recover, _session.RecoverVehicle);
+            Tool(3, "Pause", RacingHudGraphic.Symbol.Pause, _session.PauseRun);
 
-            var mobile = Application.isMobilePlatform;
-            const float controlHeight = 62f;
+            var controlHeight = roomy ? 80f : 62f;
             var controlY = _height - controlHeight - (mobile ? 14f : 26f);
-            var cardWidth = Mathf.Min(_portrait ? 112f : 138f, available * .31f);
+            var cardWidth = Mathf.Min(_portrait ? 112f : 138f, available * .285f);
             var cardHeight = _portrait || _compactWide ? 76f : 88f;
             var cardY = controlY - cardHeight - 12;
-            var mapCard = Shape(root, "Navigation widget", pad, cardY, cardWidth, cardHeight, RacingHudGraphic.Shape.Panel, NightPanel);
-            _radar = Shape(mapCard.transform, "Live city minimap", 4, 4, cardWidth - 8, cardHeight - 16, RacingHudGraphic.Shape.Radar, Ink);
+            var mapCard = Shape(root, "Navigation widget", pad, cardY, cardWidth, cardHeight, RacingHudGraphic.Shape.Panel, InstrumentGlass);
+            mapCard.borderColor = InstrumentRim;
+            mapCard.cornerRadius = 13;
+            _radar = Shape(mapCard.transform, "Live city minimap", 4, 3, cardWidth - 8, cardHeight - 21, RacingHudGraphic.Shape.Radar, Ink);
+            _radar.strokeWidth = 0;
             _radar.player = _session.vehicle.transform;
             _radar.navigation = _session.Navigation;
             _radar.mission = _session.Mission;
@@ -312,50 +333,79 @@ namespace CarCrash
             _radar.cityBuildings = network != null
                 ? System.Array.FindAll(network.GetComponentsInChildren<BoxCollider>(), box => box.bounds.size.y > 4)
                 : System.Array.Empty<BoxCollider>();
-            _damageFill = Meter(mapCard.transform, "Body integrity", 10, cardHeight - 8, cardWidth - 20, 3, Accent);
+            Glyph(mapCard.transform, RacingHudGraphic.Symbol.Shield, 8, cardHeight - 17, 13, White);
+            _damageFill = Meter(mapCard.transform, "Body integrity", 25, cardHeight - 12, cardWidth - 36, 4, Accent);
 
-            // Keep boost beside the dial so neither rises into the chase camera.
-            var diameter = Mathf.Min(_portrait || _compactWide ? 86f : 98f, available * .27f);
-            var speedX = _portrait ? (_width - diameter) * .5f : right - diameter;
-            _dial = Shape(root, "Digital driving instruments", speedX, controlY - diameter - 10, diameter, diameter,
-                RacingHudGraphic.Shape.Gauge, PanelColor);
-            _speed = FitLine(Label(_dial.transform, "0", 7, diameter * .18f, diameter - 14, diameter * .36f, 27, White, TextAnchor.MiddleCenter), 17);
-            FitLine(Label(_dial.transform, "km/h", diameter * .23f, diameter * .50f, diameter * .54f, 16, 11, Muted, TextAnchor.MiddleCenter), 10);
-            _gear = FitLine(Label(_dial.transform, "N", diameter * .33f, diameter * .705f, diameter * .34f, 16, 12, Accent, TextAnchor.MiddleCenter), 10);
+            // Match the minimap footprint and leave the centre of the road clear.
+            var speedX = right - cardWidth;
+            _dial = Shape(root, "Digital driving instruments", speedX, cardY, cardWidth, cardHeight,
+                RacingHudGraphic.Shape.Gauge, InstrumentGlass);
+            _dial.cornerRadius = 13;
+            _dial.borderColor = InstrumentRim;
+            var gearWidth = Mathf.Clamp(cardWidth * .24f, 22, 31);
+            _speed = FitLine(Label(_dial.transform, "0", 5, 15, cardWidth - gearWidth - 14, cardHeight - 34,
+                _portrait ? 36 : 42, White, TextAnchor.MiddleCenter), 18);
+            FitLine(Label(_dial.transform, "km/h", 5, cardHeight - 22, cardWidth - gearWidth - 14, 17, 12, Muted, TextAnchor.MiddleCenter), 10);
+            var gearBox = Shape(_dial.transform, "Gear", cardWidth - gearWidth - 9, (cardHeight - gearWidth) * .5f + 5,
+                gearWidth, gearWidth, RacingHudGraphic.Shape.Panel, new Color(.2f,.53f,.57f,.38f));
+            gearBox.cornerRadius = 6;
+            gearBox.borderColor = new Color(Accent.r, Accent.g, Accent.b, .5f);
+            _gear = FitLine(Label(gearBox.transform, "N", 0, 0, gearWidth, gearWidth, 16, Accent, TextAnchor.MiddleCenter), 12);
 
             _controls = Group(root, "Touch driving controls");
             var controls = _controls.transform;
             var controlWidth = (_width - 2 * pad - gap * 4) / 5;
-            if (!_portrait) controlWidth = Mathf.Min(controlWidth, mobile ? 76f : 66f);
+            if (!_portrait) controlWidth = Mathf.Min(controlWidth, mobile ? (_compactWide ? 76f : 96f) : 66f);
             var rowWidth = 5 * controlWidth + 4 * gap;
             var steerX = _portrait || mobile ? pad : (_width - rowWidth) * .5f;
             var pedalX = mobile && !_portrait ? right - 3 * controlWidth - 2 * gap : steerX + (controlWidth + gap) * 2;
-            _left = HoldButton(controls, "Steer left", "", steerX, controlY, controlWidth, controlHeight, PanelColor);
-            _right = HoldButton(controls, "Steer right", "", steerX + controlWidth + gap, controlY, controlWidth, controlHeight, PanelColor);
-            Glyph(_left.transform, RacingHudGraphic.Symbol.ArrowLeft, (controlWidth - 28) * .5f, (controlHeight - 28) * .5f, 28, White);
-            Glyph(_right.transform, RacingHudGraphic.Symbol.ArrowRight, (controlWidth - 28) * .5f, (controlHeight - 28) * .5f, 28, White);
-            _reverse = HoldButton(controls, "Reverse pedal", "Rev", pedalX, controlY, controlWidth, controlHeight, PanelColor, 16);
-            _brake = HoldButton(controls, "Brake pedal", "Brake", pedalX + controlWidth + gap, controlY, controlWidth, controlHeight, PanelColor, 16);
-            _gas = HoldButton(controls, "Accelerator pedal", "Gas", pedalX + (controlWidth + gap) * 2, controlY, controlWidth, controlHeight, Primary, 18);
+            _left = HoldButton(controls, "Steer left", "", steerX, controlY, controlWidth, controlHeight, InstrumentGlass);
+            _right = HoldButton(controls, "Steer right", "", steerX + controlWidth + gap, controlY, controlWidth, controlHeight, InstrumentGlass);
+            var arrow = Mathf.Min(36, controlWidth * .52f);
+            Glyph(_left.transform, RacingHudGraphic.Symbol.SteerLeft, (controlWidth - arrow) * .5f, (controlHeight - arrow) * .5f, arrow, White);
+            Glyph(_right.transform, RacingHudGraphic.Symbol.SteerRight, (controlWidth - arrow) * .5f, (controlHeight - arrow) * .5f, arrow, White);
+            _reverse = HoldButton(controls, "Reverse pedal", "Rev", pedalX, controlY, controlWidth, controlHeight, InstrumentGlass, 16);
+            _brake = HoldButton(controls, "Brake pedal", "Brake", pedalX + controlWidth + gap, controlY, controlWidth, controlHeight,
+                new Color32(50, 34, 47, 234), 16);
+            _gas = HoldButton(controls, "Accelerator pedal", "Gas", pedalX + (controlWidth + gap) * 2, controlY, controlWidth, controlHeight, Primary, 19);
+            _left.PairSteering(_right);
+            if (!mobile)
+            {
+                _left.ShowKeyPress(KeyCode.A, KeyCode.LeftArrow);
+                _right.ShowKeyPress(KeyCode.D, KeyCode.RightArrow);
+                _gas.ShowKeyPress(KeyCode.W, KeyCode.UpArrow);
+                _brake.ShowKeyPress(KeyCode.S, KeyCode.DownArrow);
+                _reverse.ShowKeyPress(KeyCode.Q);
+            }
+            _brake.activeColor = new Color32(169, 42, 51, 255);
             _gas.GetComponentInChildren<Text>().color = Ink;
             foreach (var control in new[] { _left, _right, _reverse, _brake, _gas })
             {
                 var edge = control.GetComponent<RacingHudGraphic>();
-                edge.cornerRadius = 14;
-                edge.borderColor = new Color(.69f,.85f,1f,.32f);
+                edge.cornerRadius = 15;
+                edge.borderColor = control == _brake ? new Color(1f,.53f,.46f,.7f) : InstrumentRim;
+                if (control == _left || control == _right) continue;
+                var grip = control == _gas ? Ink : control == _brake ? Primary : Muted;
+                var label = control.GetComponentInChildren<Text>();
+                FitLine(label, 12);
+                label.rectTransform.anchoredPosition += Vector2.up * 3;
+                for (var i = -1; i <= 1; i++)
+                    Solid(control.transform, "Pedal grip", controlWidth * .5f + i * 10 - 4, controlHeight - 13, 8, 2.5f, grip);
             }
             _gas.activeColor = CoastalHudTheme.Amber;
             var nitroHeight = Mathf.Max(52f, Units(40));
-            var nitroWidth = _portrait ? Mathf.Min(109f, cardWidth) : _compactWide ? 94f : 110f;
-            var nitroX = _portrait ? right - nitroWidth : speedX - nitroWidth - 10;
-            var nitroY = controlY - 12 - (cardHeight + nitroHeight) * .5f;
+            var verticalBoost = _width < 760f;
+            var nitroWidth = verticalBoost ? cardWidth : _compactWide ? 94f : 110f;
+            var nitroX = verticalBoost ? speedX : speedX - nitroWidth - 10;
+            var nitroY = verticalBoost ? cardY - nitroHeight - 8 : cardY + cardHeight - nitroHeight;
             var nitro = IconAction(controls, "Nitro boost", "Nitro", RacingHudGraphic.Symbol.Bolt, nitroX, nitroY, nitroWidth, nitroHeight, _session.ActivateBoost);
             _boostButton = nitro.targetGraphic;
+            ((RacingHudGraphic)_boostButton).borderColor = new Color(1f,.75f,.4f,.6f);
             _boostLabel = FitLine(nitro.GetComponentInChildren<Text>(), 11);
             _boostLabel.rectTransform.anchoredPosition += new Vector2(0, 3);
             _boostFill = Meter(nitro.transform, "Nitro charge", 12, nitroHeight - 9, nitroWidth - 24, 3, CoastalHudTheme.Amber);
             if (!_portrait && !mobile)
-                Label(controls, "W  Drive     A / D  Steer     Q  Reverse     M  Map     P  Pause", _width * .5f - 310, _height - 23, 620, 20, 12, Muted, TextAnchor.MiddleCenter);
+                Label(controls, "W  Gas     A / D  Steer     S  Brake     Q  Reverse     B  Nitro     M  Map     P  Pause", _width * .5f - 310, _height - 23, 620, 20, 12, Muted, TextAnchor.MiddleCenter);
 
             var middle = actionsX - (pad + panelWidth) - 24;
             var stack = _portrait || middle < 272;
@@ -634,9 +684,8 @@ namespace CarCrash
             }
             var dt = Time.unscaledDeltaTime;
             _displaySpeed = Mathf.Lerp(_displaySpeed, car.SpeedKmh, 1f - Mathf.Exp(-10f * dt));
-            _displayScore = Mathf.MoveTowards(_displayScore, total, Mathf.Max(500f, Mathf.Abs(total - _displayScore) * 12f) * dt);
             SetText(_score, _session.IsTrial ? $"{course.PassedCheckpoints}/{course.CheckpointCount}" :
-                Mathf.RoundToInt(_displayScore).ToString("N0"));
+                total.ToString("N0"));
             var streak = score.Streak;
             var active = course == null && streak.Count(Time.time) > 0;
             _streakFill.parent.gameObject.SetActive(active);
@@ -650,8 +699,11 @@ namespace CarCrash
             _timer.color = !_session.IsTrial && _session.IsTimed && seconds <= 10 ? new Color(1f, 0.36f, 0.22f) : White;
             SetText(_speed, Mathf.RoundToInt(_displaySpeed).ToString("0"));
             SetText(_gear, car.Reversing ? "R" : car.SpeedKmh < 1f ? "N" : Mathf.Clamp(Mathf.FloorToInt(car.SpeedKmh / 38f) + 1, 1, 6).ToString());
-            SetText(_boostLabel, _session.Coast.Airborne ? "Trick" : car.BoostActive ? "Active" : "Nitro");
-            SetFill(_boostFill, car.BoostCharge);
+            var airborne = _session.Coast.Airborne;
+            var trickTime = _session.Coast.TrickRemaining;
+            _boostButton.gameObject.SetActive(!airborne || trickTime > 0f);
+            SetText(_boostLabel, airborne ? "Trick" : car.BoostActive ? "Active" : "Nitro");
+            SetFill(_boostFill, airborne ? trickTime : car.BoostCharge);
             SetFill(_damageFill, 1f - score.Damage / 100f);
             _damageFill.GetComponent<Image>().color = score.Damage > 65f ? new Color(1f, 0.43f, 0.35f) : Accent;
             _dial.value = Mathf.Clamp01(_displaySpeed / Mathf.Max(1f, car.maxSpeedKmh));
@@ -661,7 +713,8 @@ namespace CarCrash
             _atmosphere.value = car.SpeedKmh / 240f;
             _atmosphere.boosting = car.BoostActive;
             _atmosphere.SetVerticesDirty();
-            _boostButton.color = car.BoostActive ? new Color(.52f,.24f,.13f,.98f) : TileColor;
+            _boostButton.color = car.BoostActive || airborne ? new Color(.52f,.24f,.13f,.98f) : InstrumentGlass;
+            _gear.color = car.Reversing ? CoastalHudTheme.Amber : Accent;
             RefreshLiveProgress(course, hits);
             if (_missionMap.activeSelf) _missionRoute.SetVerticesDirty();
             if(_map.activeSelf)
@@ -684,7 +737,9 @@ namespace CarCrash
             {
                 SetText(_impactTitle, course != null ? course.LastTarget : score.LastImpactLabel);
                 SetText(_impactScore, $"+{(course != null ? course.LastPoints : score.LastImpactScore):N0}");
-                _impactScore.transform.localScale = Vector3.one * (1f + Mathf.Max(0f, 0.16f - sinceImpact) * 0.8f);
+                var enter = Mathf.Clamp01(sinceImpact / .18f);
+                ((RectTransform)_impact.transform).anchoredPosition = new Vector2(8f * (1f - enter) * (1f - enter), (1f - _impact.alpha) * 5f);
+                _impactScore.transform.localScale = Vector3.one * (1f + (1f - enter) * .13f);
             }
             if (_countdown.activeSelf)
             {
@@ -736,7 +791,7 @@ namespace CarCrash
             var iconOnly=string.IsNullOrEmpty(label);var showIcon=iconOnly||width>=text.preferredWidth+50;
             if(showIcon)
             {
-                var size=Mathf.Min(iconOnly ? 20 : 18, Mathf.Min(width, height) * .64f);
+                var size=Mathf.Min(iconOnly ? Mathf.Clamp(height*.43f,20,26) : 18, Mathf.Min(width, height) * .64f);
                 const float inset=12;
                 Glyph(button.transform,symbol,iconOnly ? (width-size)*.5f : inset,(height-size)*.5f,size,foreground);
                 if(!iconOnly)
