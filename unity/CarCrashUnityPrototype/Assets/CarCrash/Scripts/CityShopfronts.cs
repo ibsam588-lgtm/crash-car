@@ -15,12 +15,13 @@ namespace CarCrash
         {
             var shader = Resources.Load<Shader>("ShopfrontFinish");
             if (shader == null || !shader.isSupported) return;
-            var sections = new Dictionary<int, List<CityBuildingProfile>>();
+            var sections = new Dictionary<Vector2Int, List<CityBuildingProfile>>();
             var terraces = new List<BreakableCityProp>();
             foreach (var shop in city.GetComponentsInChildren<CityBuildingProfile>())
             {
                 if (!shop.hasInterior) continue;
-                var section = Mathf.FloorToInt((shop.egressLocalPosition.z + 120f) / 160f);
+                var position = city.transform.InverseTransformPoint(shop.transform.TransformPoint(shop.egressLocalPosition));
+                var section = new Vector2Int(Mathf.RoundToInt(position.x / 54f), Mathf.FloorToInt((position.z + 120f) / 112f));
                 if (!sections.TryGetValue(section, out var block))
                     sections.Add(section, block = new List<CityBuildingProfile>());
                 block.Add(shop);
@@ -111,6 +112,7 @@ namespace CarCrash
                 _facing = -shop.side;
                 var length = shop.size.z * .84f;
                 HangServiceSign(shop, district);
+                Outfit(shop);
 
                 if (shop.shop == "HOTEL PALOMA")
                 {
@@ -136,8 +138,27 @@ namespace CarCrash
                     // Warehouses and townhouses on some plots already have a fabric roof.
                     if (!(shop.family is 1 or 5 && shop.plot % 4 == 2))
                     {
-                        var fabric = diner ? Coral : bakery ? Gold : Surf;
-                        for (var bay = -1; bay <= 1; bay++) Awning(4.3f * bay, fabric);
+                        var fabric = shop.shop switch
+                        {
+                            "WESTSIDE DINER" => Coral,
+                            "SUNDOWN COFFEE" => new Color32(63, 30, 17, 0),
+                            "VINYL & CO." => new Color32(42, 19, 55, 0),
+                            "COMMON THREAD" => Ink,
+                            _ => bakery ? Gold : Surf
+                        };
+                        for (var bay = -1; bay <= 1; bay++)
+                        {
+                            if (bakery || shop.shop is "WESTSIDE DINER" or "PACIFIC FRESH MARKET")
+                                Awning(4.3f * bay, fabric);
+                            else
+                            {
+                                var z = 4.3f * bay;
+                                Sheet(new(.12f, 3.26f, z-1.98f), new(.12f, 3.26f, z+1.98f),
+                                    new(1.67f, 3f, z+1.98f), new(1.67f, 3f, z-1.98f), fabric);
+                                Block(1.67f, 2.93f, z, .045f, .16f, 3.96f, fabric);
+                                Block(1.67f, 2.85f, z, .05f, .028f, 3.96f, Ivory);
+                            }
+                        }
                     }
                 }
 
@@ -163,13 +184,227 @@ namespace CarCrash
                     if (label.text is not ("OPEN  /  WELCOME" or "COFFEE  /  FRESH DAILY"
                         or "SERVICE  /  TIRES  /  REPAIR")) continue;
                     var z = -4.3f * _facing;
-                    label.transform.position = district.TransformPoint(ToDistrict(new Vector3(.56f, 2.62f, z)));
-                    Block(.49f, 2.62f, z, .09f, .40f, 3.26f, Ink);
-                    Block(.49f, 2.415f, z, .09f, .025f, 3.26f, Brass);
+                    label.transform.position = district.TransformPoint(ToDistrict(new Vector3(.56f, 2.47f, z)));
+                    Block(.49f, 2.47f, z, .09f, .40f, 3.26f, Ink);
+                    Block(.49f, 2.265f, z, .09f, .025f, 3.26f, Brass);
                     for (var side = -1; side <= 1; side += 2)
-                        Block(.49f, 3.06f, z + side * 1.28f, .026f, .5f, .026f, Brass);
+                        Block(.49f, 2.99f, z + side * 1.28f, .026f, .65f, .026f, Brass);
                     break;
                 }
+            }
+
+            private void Outfit(CityBuildingProfile shop)
+            {
+                var eatery = shop.shop is "WESTSIDE DINER" or "SUNDOWN COFFEE" or "GOLDEN CRUST BAKERY";
+                var service = shop.shop == "ELYSIAN MOTOR WORKS";
+                var accent = shop.shop switch
+                {
+                    "PALOMA PHARMACY" => Ice,
+                    "VINYL & CO." => new Color32(227, 78, 128, 100),
+                    "WESTSIDE DINER" => new Color32(246, 62, 18, 124),
+                    "PACIFIC FRESH MARKET" => new Color32(101, 183, 44, 80),
+                    _ => new Color32(231, 134, 42, 93)
+                };
+
+                // The existing fascia is much wider than the lettering. Pinstripe its edges
+                // and use paired corner markers to carry each shop's colour down the block.
+                for (var end = -1; end <= 1; end += 2)
+                {
+                    var length = shop.size.z * .82f;
+                    Block(.785f, 3.92f + end * .335f, 0, .032f, .027f, length, accent);
+                    for (var n = 0; n < 3; n++)
+                        Block(.786f, 3.92f, end * (length * .5f - .24f - n * .15f),
+                            .035f, .33f - n * .085f, .055f, accent);
+                }
+
+                var width = shop.size.z * .5f;
+                if (eatery || shop.shop is "VINYL & CO." or "HOTEL PALOMA")
+                    SeasidePrint(width, -_facing, shop.plot, accent);
+                else
+                    ServiceDoor(width, -_facing, service ? Surf : Ink);
+                if ((shop.plot & 1) == 0 && !eatery)
+                    SeasidePrint(width, _facing, shop.plot + 1, accent);
+                else
+                    ServiceDoor(width, _facing, shop.family is 1 or 5 ? Surf : Ink);
+
+                // Room-by-room blinds sit behind the window lintel and above the sill.
+                var wide = shop.family is 2 or 6;
+                var count = wide ? 3 : shop.family is 0 or 5 ? 4 : 5;
+                var spacing = wide ? 4f : count == 4 ? 3.35f : 2.7f;
+                var step = wide ? 3.55f : shop.family == 0 ? 3.1f : 2.8f;
+                for (var y = 4.9f; y < shop.size.y - 1; y += step)
+                for (var window = 0; window < count; window++)
+                {
+                    var roll = Mathf.Abs(Mathf.RoundToInt(y * 21f) + window * 13 + shop.plot * 7) % 11;
+                    if (roll < 5) continue;
+                    var z = (window - (count - 1) * .5f) * spacing;
+                    var drop = .15f + .18f * (roll - 5);
+                    var span = wide ? 2.62f : 1.08f;
+                    var canvas = roll % 3 == 0 ? new Color32(69, 74, 68, 7) : new Color32(128, 104, 76, 26);
+                    Front(-.085f, y + .76f - drop * .5f, z, drop, span, canvas);
+                    Front(-.079f, y + .76f - drop, z, .036f, span, Ink);
+                }
+
+                // Keep the panes, exits and vehicle path open. Everything below hangs from
+                // the ceiling, sits on an existing counter, or is fastened to a solid wall.
+                for (var bay = -1; bay <= 1; bay++)
+                {
+                    var z = bay * 4.3f;
+                    if (!service)
+                    {
+                        var drop = eatery ? .24f : 0f;
+                        Block(-1.1f, 2.87f - drop * .5f, z, .027f, .55f + drop, .027f, Ink);
+                        Pendant(-1.1f, z, drop, eatery ? Brass : Ink);
+                    }
+                    Block(-6.47f, 2.9f, z, .12f, .057f, 3.4f, service ? Ice : Lamp);
+                }
+                for (var side = -1; side <= 1; side += 2)
+                {
+                    var z = side * 5.26f;
+                    Block(-7f, 1.73f, z, .11f, 2.35f, 2.04f, Brass);
+                    Front(-6.93f, 1.73f, z, 2.18f, 1.88f, Ink);
+                    Front(-6.9f, 2.5f, z, .13f, 1.4f, accent);
+                    for (var row = 0; row < 6; row++)
+                    {
+                        var y = 2.18f - row * .236f;
+                        var length = .57f + ((row + side + 2) * 3 % 5) * .1f;
+                        Front(-6.9f, y, z + .71f - length * .5f, .04f, length, Ivory);
+                        Front(-6.9f, y, z - .61f, .061f, .19f, accent);
+                    }
+                }
+                // Product sleeves on the existing stock, with a recessed warm strip beneath
+                // each shelf. Flat faces keep this detail to two small quads per product.
+                for (var tier = 0; tier < 3; tier++)
+                {
+                    var y = .58f + .56f * tier;
+                    Front(-6.574f, y, 0, .026f, 7.46f, new Color32(211, 119, 46, 112));
+                    for (var pack = 0; pack < 10; pack++)
+                    {
+                        var z = (-3.4f + pack * .74f) * _facing;
+                        var span = .255f + pack % 3 * .055f;
+                        Front(-6.625f, y + .165f, z, .115f, span, pack % 3 == 1 ? Ink : Ivory);
+                        Front(-6.617f, y + .165f, z, .042f, span * .58f, pack % 3 == 1 ? accent : Ink);
+                    }
+                }
+                if (service) return;
+                Block(-5.25f, 1.106f, 0, .037f, .052f, 2.98f, Lamp);
+                Block(-5.25f, .273f, 0, .037f, .082f, 2.98f, Brass);
+                if (shop.shop is "WESTSIDE DINER" or "HOTEL PALOMA")
+                {
+                    // The bare return wall is especially visible through the open exit bay.
+                    // Extend the booth colour around the room and hang framed travel prints.
+                    var inner = (width - .17f) * _facing;
+                    Block(-3.72f, .62f, inner, 6.4f, .91f, .054f, new Color32(68, 16, 12, 0));
+                    Block(-3.72f, 1.09f, inner, 6.4f, .052f, .083f, Brass);
+                    for (var print = 0; print < 3; print++)
+                    {
+                        var x = -1.74f - 1.87f * print;
+                        Block(x, 2.04f, inner, 1.44f, 1.13f, .092f, Ink);
+                        Block(x, 2.04f, inner - .054f * _facing, 1.37f, 1.06f, .026f, Ivory);
+                        Block(x, 2.04f, inner - .074f * _facing, 1.18f, .87f, .021f, print == 1 ? Gold : Surf);
+                        var plane = inner - .092f * _facing;
+                        var hill = new Vector3(x + (print - 1) * .22f, 2.31f, plane);
+                        var shore = new Vector3(x, 1.61f, plane);
+                        Triangle(shore - Vector3.right * (.59f * _facing), hill, shore + Vector3.right * (.59f * _facing), Ink);
+                    }
+                    for (var seat = 0; seat < 3; seat++)
+                    {
+                        var z = (-4.5f + seat * 1.6f) * _facing;
+                        Block(-1.8f, .87f, z, .12f, .19f, .12f, Ivory);
+                        Block(-1.8f, .89f, z + .18f, .085f, .23f, .085f, Coral);
+                        Block(-1.8f, 1.02f, z + .18f, .039f, .06f, .039f, Ivory);
+                    }
+                }
+            }
+
+            private void Front(float x, float y, float z, float height, float span, Color32 tint)
+            {
+                var point = new Vector3(x, y - height * .5f, z - span * .5f);
+                var up = Vector3.up * height;
+                var along = Vector3.forward * span;
+                Quad(point, point + up, point + up + along, point + along, tint);
+            }
+
+            private void Pendant(float x, float z, float drop, Color32 shade)
+            {
+                var center = new Vector3(x, 2.45f - drop, z);
+                for (var n = 0; n < 10; n++)
+                {
+                    var a = Radial(n, 10);
+                    var b = Radial(n + 1, 10);
+                    var p = new Vector3(a.x, 0, a.y);
+                    var q = new Vector3(b.x, 0, b.y);
+                    var top = center + Vector3.up * .2f;
+                    Quad(center + .28f * p, top + .076f * p, top + .076f * q, center + .28f * q, shade);
+                    Triangle(center - Vector3.up * .092f, center + .28f * p, center + .28f * q, Lamp);
+                }
+            }
+
+            private void ServiceDoor(float wall, float side, Color32 paint)
+            {
+                var z = (wall + .035f) * side;
+                Block(-3.9f, .38f, z, 7.55f, .57f, .09f, new Color32(52, 46, 38, 0));
+                Block(-3.8f, 1.34f, z, 1.72f, 2.47f, .14f, Ink);
+                Block(-3.8f, 1.32f, z + .073f * side, 1.53f, 2.32f, .048f, paint);
+                Block(-3.23f, 1.22f, z + .125f * side, .21f, .054f, .062f, Brass);
+                for (var n = 0; n < 8; n++)
+                    Block(-3.8f, 1.72f + n * .061f, z + side * .112f, 1.02f, .037f, .052f, new Color32(45, 49, 48, 0));
+                Block(-3.8f, 2.79f, z, .88f, .18f, .51f, Ink);
+                Block(-3.8f, 2.711f, z + .166f * side, .65f, .088f, .2f, Lamp);
+                Block(-.59f, 1.9f, z, .115f, 3.62f, .15f, Brass);
+            }
+
+            // Paint the alley wall in layers, with the horizon running down the block.
+            // A single-sided print shares the opaque shop mesh and casts no extra decals.
+            private void SeasidePrint(float wall, float side, int seed, Color32 accent)
+            {
+                Vector3 At(float x, float y, int layer) => new(-3.56f + side * x, y, (wall + .02f + .006f * layer) * side);
+                void Band(float left, float right, float low, float high, int layer, Color32 paint)
+                    => Quad(At(left, low, layer), At(right, low, layer), At(right, high, layer), At(left, high, layer), paint);
+                var skyline = _facing < 0;
+                var sky = skyline ? new Color32(77, 41, 55, 0) : new Color32(64, 114, 121, 0);
+                var water = skyline ? new Color32(6, 12, 26, 0) : new Color32(7, 39, 46, 0);
+                Band(-3.39f, 3.39f, .25f, 3.57f, 0, Ink);
+                Band(-3.32f, 3.32f, .33f, 3.49f, 1, sky);
+                var sun = skyline ? 1.25f : seed % 3 == 0 ? .2f : -.84f;
+                for (var i = 0; i < 36; i++)
+                {
+                    var a = Radial(i, 36);
+                    var b = Radial(i + 1, 36);
+                    Triangle(At(sun, 2.02f, 2), At(sun + a.x * 1.25f, 2.02f + a.y * 1.25f, 2),
+                        At(sun + b.x * 1.25f, 2.02f + b.y * 1.25f, 2), seed % 2 == 0 ? Coral : Gold);
+                }
+                for (var i = 0; i < 3; i++)
+                    Band(sun - 1.26f, sun + 1.26f, 1.59f + i * .18f, 1.64f + i * .18f, 3, sky);
+                Band(-3.32f, 3.32f, .33f, 1.43f, 4, water);
+                if (skyline)
+                {
+                    // Across the avenue the coastline gives way to a city at dusk.
+                    var twilight = new Color32(19, 16, 33, 0);
+                    for (var tower = 0; tower < 13; tower++)
+                    {
+                        var x = -3.1f + tower * .51f;
+                        var high = 1.57f + ((seed + tower * 5) % 7) * .24f * (tower < 7 ? 1f : .46f);
+                        Band(x - .22f, x + .22f, 1.37f, high, 5, twilight);
+                        Band(x - .12f, x + .08f, high, high + .12f, 5, twilight);
+                        for (var floor = 1; floor <= 3; floor++)
+                            Band(x - .14f, x + .05f, high - .09f * floor, high - .09f * floor + .025f, 6, accent);
+                        var low = 1.24f - (high - 1.57f) * .58f;
+                        Band(x - .09f, x + .15f, low, 1.32f, 6, twilight);
+                        Band(x - .06f, x + .06f, low - .04f, low, 6, Brass);
+                    }
+                    return;
+                }
+                Triangle(At(-3.32f, 1.42f, 5), At(.18f, 1.42f, 5), At(-3.32f, 2.22f, 5), new Color32(7, 43, 36, 0));
+                Triangle(At(.3f, 1.42f, 5), At(3.32f, 1.42f, 5), At(3.32f, 2.08f, 5), Ink);
+                for (var n = 0; n < 5; n++)
+                {
+                    var spread = 1f - n * .14f;
+                    Band(sun - spread, sun + spread, 1.29f - n * .17f, 1.34f - n * .17f, 6, accent);
+                }
+                Triangle(At(1.08f, 1.24f, 7), At(2.06f, 1.24f, 7), At(2.06f, 3.1f, 7), Ivory);
+                Triangle(At(2.13f, 1.24f, 7), At(2.77f, 1.24f, 7), At(2.13f, 2.66f, 7), Ivory);
+                Quad(At(1.29f, .86f, 7), At(2.54f, .86f, 7), At(2.87f, 1.14f, 7), At(1f, 1.14f, 7), Coral);
             }
 
             private void Awning(float bay, Color32 color)

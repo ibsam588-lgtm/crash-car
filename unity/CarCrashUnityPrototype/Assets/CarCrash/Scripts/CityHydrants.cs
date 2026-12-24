@@ -11,6 +11,10 @@ namespace CarCrash
     {
         private readonly Mesh _mesh;
         private readonly Material _paint;
+        private readonly RaycastHit[] _bumperContacts = new RaycastHit[12];
+        private readonly ArcadeVehicleController _driver;
+        private readonly Rigidbody _truck;
+        private readonly BoxCollider _chassis;
 
         public CityHydrants(CityBreakableRenderer city)
         {
@@ -34,6 +38,12 @@ namespace CarCrash
                     child.gameObject.SetActive(false);
 
             var player = Object.FindFirstObjectByType<ArcadeVehicleController>();
+            if (player != null)
+            {
+                _driver = player;
+                _truck = player.GetComponent<Rigidbody>();
+                _chassis = player.GetComponent<BoxCollider>();
+            }
             // Leave room on either side for the nozzles and for a car to strike
             // the barrel without also clipping a cafe table, bin or lamp post.
             var fixtures = new List<Vector3>();
@@ -64,6 +74,12 @@ namespace CarCrash
                 root.transform.position = basePoint;
                 root.AddComponent<MeshFilter>().sharedMesh = _mesh;
                 root.AddComponent<MeshRenderer>().sharedMaterial = _paint;
+                // The baked barrel's rounded tip stops below the brass stem.
+                // Give a raised truck bumper a vertical face to strike instead
+                // of a rounded surface that can lift the whole vehicle.
+                var bonnet = barrel.gameObject.AddComponent<BoxCollider>();
+                bonnet.center = barrel.transform.InverseTransformPoint(basePoint + Vector3.up * .675f);
+                bonnet.size = new Vector3(.16f, .18f, .16f);
                 var body = root.AddComponent<Rigidbody>();
                 body.mass = 43f;
                 body.isKinematic = true;
@@ -86,6 +102,40 @@ namespace CarCrash
                 {
                     props = row.ToArray(), mesh = _mesh, material = _paint, bounds = bounds
                 };
+            }
+        }
+
+        // The truck box excludes the low bumper so it can climb ramps. Sweep
+        // just that missing strip across the next physics step, in either gear.
+        // This avoids strengthening the collision hull against curbs and stairs.
+        public void CheckTruckBumper()
+        {
+            if (_chassis == null || !_chassis.enabled || _truck == null || _truck.isKinematic ||
+                _driver == null || _driver.StuntFlight) return;
+            var half = _chassis.size * .5f;
+            var center = _chassis.center;
+            var floor = center.y - half.y;
+            if (floor < .46f) return;
+            var rotation = _truck.rotation;
+            var velocity = _truck.linearVelocity;
+            var travel = velocity.magnitude;
+            var along = Vector3.Dot(rotation * Vector3.forward, velocity);
+            if (Mathf.Abs(along) * 3.6f < 14f || (rotation * Vector3.up).y < .85f) return;
+            const float bottom = .27f;
+            center.y = (floor + bottom) * .5f;
+            center.z += Mathf.Sign(along) * (half.z - .09f);
+            var extent = new Vector3(half.x * .95f, (floor - bottom) * .5f, .025f);
+            var count = Physics.BoxCastNonAlloc(_truck.position + rotation * center, extent, velocity / travel,
+                _bumperContacts, rotation, travel * Time.fixedDeltaTime + .065f, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                var hit = _bumperContacts[i];
+                if (hit.rigidbody == null || hit.rigidbody == _truck || !hit.rigidbody.isKinematic ||
+                    !hit.rigidbody.TryGetComponent<BreakableCityProp>(out var prop) || !prop.hydrant || prop.Broken) continue;
+                var closing = -Vector3.Dot(hit.normal, velocity);
+                var impulse = closing / (1f / hit.rigidbody.mass + 1f / _truck.mass);
+                if (!prop.MeetsBreakThreshold(closing * 3.6f, impulse)) continue;
+                prop.Strike(_driver, velocity.normalized, closing * 3.6f, hit.point, _truck.transform);
             }
         }
 

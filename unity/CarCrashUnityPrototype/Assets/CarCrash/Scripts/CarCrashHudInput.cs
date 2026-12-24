@@ -57,6 +57,8 @@ namespace CarCrash
         public bool MotionSteeringAvailable => _motionSteering?.Available == true;
         public bool MotionSteeringEnabled => _motionSteering?.Enabled == true;
         public bool MotionSteeringCalibrating => _motionSteering?.Calibrating == true;
+        internal bool MotionSignalLost => _motionSteering?.SignalLost == true;
+        internal float MotionValue => _motionSteering?.Value ?? 0f;
 
         private void Awake()
         {
@@ -124,6 +126,7 @@ namespace CarCrash
             }
             if (HandleDrivingDemoShortcuts()) return;
             _motionSteering.Step(Time.unscaledDeltaTime, vehicle.Steering);
+            Hud.RefreshTiltFeedback();
             if (Hud.SettingsVisible)
             {
                 if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P)) Hud.ShowSettings(false);
@@ -183,7 +186,7 @@ namespace CarCrash
                 var reverse = !gas && ((_reverseHoldSeconds >= 0.35f) || (explicitReverse && vehicle.ForwardSpeedKmh < 1.8f));
                 var brake = hardBrake || ((brakeReverse || explicitReverse) && !reverse) || (gas && vehicle.ForwardSpeedKmh < -2f);
                 var throttle = brake ? 0f : reverse ? -1f : gas ? 1f : 0f;
-                var steering = left || right ? (right ? 1f : 0f) - (left ? 1f : 0f) : _motionSteering.Value;
+                var steering = _motionSteering.Resolve(left, right, Time.unscaledDeltaTime);
                 vehicle.SetMobileInput(steering, throttle, brake ? 1f : 0f);
                 if (IsMission) Mission.Step(ElapsedSeconds);
                 StepProgress();

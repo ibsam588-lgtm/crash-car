@@ -18,6 +18,10 @@ namespace CarCrash
         private CrashScoring _scoring;
         private VehicleAudio _audio;
         private float _nextSmoke;
+        private readonly Vector3[] _outlets = new Vector3[4];
+        private int _outletCount, _nextPulse;
+        private float _launchTime = -10f;
+        private bool _onThrottle;
 #if UNITY_ANDROID && !UNITY_EDITOR
         private float _nextHaptic;
 #endif
@@ -224,12 +228,62 @@ namespace CarCrash
         }
 
         private void FixedUpdate() => _tireTrails?.Sample(_vehicle);
-        internal void ResetTireTrails() => _tireTrails?.Clear();
+        internal void ResetTireTrails()
+        {
+            _tireTrails?.Clear();
+            _launchTime = -10f;
+            _onThrottle = false;
+        }
+
+        // Only register real outlets. This keeps the electric coupe and
+        // vehicles without exposed tailpipes clear of exhaust effects.
+        internal void ClearOutlets() => _outletCount = 0;
+        internal void AddOutlet(float x, float y, float z)
+        {
+            if (_outletCount < _outlets.Length) _outlets[_outletCount++] = new Vector3(x, y, z);
+        }
+
+        private void LaunchVapour()
+        {
+            if (_outletCount == 0 || _vehicle == null || !_vehicle.enabled ||
+                !_vehicle.LaunchReady || Time.timeScale <= 0f) return;
+
+            var now = Time.time;
+            bool gas = _vehicle.CurrentThrottle > (_onThrottle ? .15f : .55f);
+            if (gas && !_onThrottle && now - _launchTime > 1.5f && _vehicle.SpeedKmh < 16f &&
+                !_vehicle.StuntFlight && _vehicle.CurrentBrake < .1f)
+            {
+                _launchTime = now;
+                _nextPulse = 0;
+            }
+            _onThrottle = gas;
+            float elapsed = now - _launchTime;
+            if (!gas || elapsed > .26f || elapsed < _nextPulse * .055f) return;
+
+            // A short pressure burst expands and falls behind as the car
+            // pulls away. World-space particles share the capped smoke pool.
+            float pressure = 1f - elapsed / .26f;
+            for (int i = 0; i < _outletCount; i++)
+            {
+                float swirl = Mathf.Sin(i * 4.7f + _nextPulse * 2.3f);
+                _smoke.Emit(new ParticleSystem.EmitParams
+                {
+                    position = transform.TransformPoint(_outlets[i]),
+                    velocity = transform.TransformDirection(.21f * swirl, .12f + .1f * swirl, -.85f - 1.8f * pressure),
+                    startLifetime = .32f + .12f * pressure,
+                    startSize = .105f + .106f * pressure,
+                    startColor = new Color(.77f,.81f,.83f,.21f * pressure),
+                    rotation = 160f * swirl
+                }, 1);
+            }
+            _nextPulse++;
+        }
         private void OnDestroy() => _tireTrails?.Dispose();
 
         private void LateUpdate()
         {
             _tireTrails?.Draw();
+            LaunchVapour();
             if (Time.timeScale > 0f && _vehicle != null && Time.time >= _nextSmoke)
             {
                 _nextSmoke = Time.time + .085f;

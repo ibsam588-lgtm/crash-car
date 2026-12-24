@@ -28,7 +28,10 @@ namespace CarCrash
             DontDestroyOnLoad(gameObject);
             EffectsEnabled = PlayerPrefs.GetInt(EffectsPreferenceKey, 1) == 1;
 #if !UNITY_IOS || UNITY_EDITOR
-            MusicEnabled = PlayerPrefs.GetInt(PreferenceKey, 1) == 1;
+            // Start the local Windows player with music muted. Respect an explicit
+            // choice on later launches and keep effects independent.
+            int musicDefault = Application.platform == RuntimePlatform.WindowsPlayer ? 0 : 1;
+            MusicEnabled = PlayerPrefs.GetInt(PreferenceKey, musicDefault) == 1;
             _source = gameObject.AddComponent<AudioSource>();
             _source.clip = Resources.Load<AudioClip>("Audio/ArcadeRush");
             _source.playOnAwake = false;

@@ -326,6 +326,21 @@ namespace CarCrashEditor
                         ExecuteEvents.Execute(GameObject.Find("Steer left"), driftingTouch, ExecuteEvents.pointerExitHandler);
                         Check(_session.Hud.LeftHeld && _session.Hud.GasHeld,
                             "A touch still steers after the thumb drifts outside the original button");
+                        var leftArrow = (RectTransform)GameObject.Find("Steer left").transform;
+                        var rightArrow = (RectTransform)GameObject.Find("Steer right").transform;
+                        driftingTouch.position = rightArrow.TransformPoint(rightArrow.rect.center);
+                        ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
+                        Check(!_session.Hud.LeftHeld && _session.Hud.RightHeld && _session.Hud.GasHeld,
+                            "Sliding onto the other arrow transfers only the steering finger");
+                        driftingTouch.position = leftArrow.TransformPoint(leftArrow.rect.center);
+                        ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
+                        Check(_session.Hud.LeftHeld && !_session.Hud.RightHeld, "One touch can countersteer back");
+                        driftingTouch.position = rightArrow.TransformPoint(rightArrow.rect.center);
+                        ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
+                        Pointer("Steer left", false, 102);
+                        Check(!_session.Hud.LeftHeld && !_session.Hud.RightHeld && _session.Hud.GasHeld,
+                            "Lifting after a slide releases both arrows without releasing gas");
+                        Pointer("Steer left", true, 102);
                         _nextAt = EditorApplication.timeSinceStartup + 1.3;
                         _stage = 2;
                         break;

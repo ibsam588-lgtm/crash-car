@@ -20,6 +20,9 @@ namespace CarCrash
         {
             _lampBlock = new MaterialPropertyBlock();
             _chassis = chassis;
+            _exhaust = chassis.GetComponent<VehicleImpactEffects>();
+            _exhaust?.ClearOutlets();
+            FitGroundShade(spec);
             var modernAtlas = spec.id == "hauler" && FitModernAtlas();
             var rear = -spec.size.z * .5f;
             Bounds? lampBounds = null;
@@ -58,6 +61,12 @@ namespace CarCrash
 
             if (modernAtlas)
             {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    LensGlow(.99f * side, 2.292f, -3.704f, .42f, 1.72f);
+                    LensGlow(.99f * side, 1.604f, -3.704f, .39f, .31f, true);
+                }
+                FitLensGlows();
                 SetSignals(false, false);
                 return;
             }
@@ -93,11 +102,14 @@ namespace CarCrash
             if (spec.id == "hauler") FitHauler(spec, rear, metal, black);
             if (spec.id == "monster") FitMonster(spec, metal, black);
             if (spec.id == "police") FitPolice(spec, black);
+            FitLensGlows();
             SetSignals(false, false);
         }
 
         public void SetSignals(bool braking, bool reversing)
         {
+            if (_lensMaterial != null && (_braking != braking || _reversing != reversing))
+                _lensMaterial.SetVector("_Signals", new Vector4(braking ? 1f : .13f, reversing ? 1f : 0f, braking ? 1f : 0f, 0f));
             if (_braking != braking)
             {
                 _braking = braking;

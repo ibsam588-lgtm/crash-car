@@ -33,6 +33,8 @@ namespace CarCrash
         private bool _garageShowroom;
         private bool _returningFromGarage;
         private bool _snapToDrive;
+        private Vector3 _lastDrivePosition;
+        private float _turnLead;
         private float _garageDisplayAngle;
         private (float orbit, float direction, bool automatic, float fieldOfView) _roadShowcase;
         private readonly RaycastHit[] _obstructions = new RaycastHit[64];
@@ -170,22 +172,50 @@ namespace CarCrash
                 if (View != DrivingView.Bonnet) localOffset.z -= Mathf.Max(0,size.z-4.65f)*1.2f;
                 else localOffset.z = size.z*.32f;
             }
+            var speed = _vehicle != null ? Mathf.Clamp01(_vehicle.SpeedKmh / 200f) : 0f;
+            var chase = View == DrivingView.Chase;
+            if (chase)
+            {
+                // Reserve room beneath the rear wheels for touch controls.
+                localOffset.z -= 1.12f;
+                localOffset.y += .27f;
+            }
             if (_camera.aspect < 1.4f && View != DrivingView.Bonnet)
             {
                 // Preserve the coupe's screen width when the horizontal FOV narrows.
-                localOffset.z *= Mathf.Clamp(0.8f / _camera.aspect, 1f, 2f);
-                localOffset.y *= 1.25f;
+                var narrow = Mathf.Clamp((chase ? .68f : .8f) / _camera.aspect, 1f, 2f);
+                localOffset.z *= narrow;
+                localOffset.y *= Mathf.Lerp(1f, 1.28f, Mathf.InverseLerp(1.4f, .5f, _camera.aspect));
             }
-            var desired = ClearCameraPosition(target.TransformPoint(localOffset));
+            // Keep the horizon level on ramps and after impacts. Carry the camera
+            // forward with the car so acceleration and reverse don't change the gap.
+            var forward = Vector3.ProjectOnPlane(target.forward, Vector3.up).normalized;
+            if (forward.sqrMagnitude < .5f) forward = Vector3.forward;
+            var desired = ClearCameraPosition(chase
+                ? target.position + Quaternion.LookRotation(forward) * localOffset
+                : target.TransformPoint(localOffset));
+            var travel = target.position - _lastDrivePosition;
+            _lastDrivePosition = target.position;
             // The countdown runs with physics paused. Put the very first frame at
             // the driving pose even if a slow scene load used the transition window.
-            var relocated = _snapToDrive || (transform.position - desired).sqrMagnitude > 55f * 55f;
+            var relocated = _snapToDrive || travel.sqrMagnitude > 12f * 12f;
             _snapToDrive = false;
-            transform.position = relocated ? desired : ClearCameraPosition(Vector3.Lerp(transform.position, desired, blend));
-            LookAt(target.position + target.forward * lookAhead + Vector3.up * 1.1f, relocated ? 1f : blend);
-            var speed = _vehicle != null ? Mathf.Clamp01(_vehicle.SpeedKmh / 200f) : 0f;
+            var previous = transform.position;
+            if (chase) previous += Vector3.ProjectOnPlane(travel, Vector3.up);
+            transform.position = relocated ? desired : ClearCameraPosition(Vector3.Lerp(previous, desired, blend));
+            var aim = target.position + target.forward * lookAhead + Vector3.up * 1.1f;
+            if (chase)
+            {
+                var steering = _vehicle != null ? _vehicle.CurrentSteer * Mathf.Clamp01(_vehicle.ForwardSpeedKmh / 48f) : 0f;
+                _turnLead = relocated ? 0f : Mathf.Lerp(_turnLead, steering, 1f - Mathf.Exp(-5f * dt));
+                var road = forward * Mathf.Min(lookAhead, 4.2f + speed * 2.8f)
+                    + Vector3.Cross(Vector3.up, forward) * (_turnLead * 1.35f);
+                aim = target.position + road + Vector3.up * (.57f + Mathf.Max(0, size.y - 1.4f) * .32f);
+            }
+            LookAt(aim, relocated ? 1f : blend);
             var boost = _vehicle != null && _vehicle.BoostActive ? 6f : 0f;
-            _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, 54f + speed * 12f + boost, relocated ? 1f : blend * 0.6f);
+            _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, 54f + speed * (chase ? 9f : 12f) + boost,
+                relocated ? 1f : 1f - Mathf.Exp(-4.2f * dt));
 
             var sinceImpact = scoring != null ? Time.realtimeSinceStartup - scoring.LastImpactRealtime : 10f;
             if (_effects != null) sinceImpact = Mathf.Min(sinceImpact,Time.unscaledTime-_effects.LastImpactRealtime);

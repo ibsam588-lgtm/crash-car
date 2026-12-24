@@ -32,7 +32,6 @@ namespace CarCrash
         {
             _body = GetComponent<Rigidbody>();
             _animation = GetComponentInChildren<Animation>();
-            _renderers = GetComponentsInChildren<Renderer>();
             if (player != null) _carBody = player.GetComponent<Rigidbody>();
             _destination = Vector3.Dot(transform.forward, pointB - pointA) > 0 ? pointB : pointA;
             _previous = transform.position;
@@ -41,6 +40,7 @@ namespace CarCrash
                 _appearance = new PedestrianAppearance(transform, _animation);
                 _gait = new PedestrianGait(_animation, walkClip, sourceWalkSpeed, _appearance);
             }
+            _renderers = GetComponentsInChildren<Renderer>();
         }
 
         private void FixedUpdate()

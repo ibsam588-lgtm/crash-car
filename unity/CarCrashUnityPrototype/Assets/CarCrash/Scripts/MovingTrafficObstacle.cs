@@ -18,6 +18,8 @@ namespace CarCrash
         public bool IsReleased => _released;
         public bool IsCruising => !_released && Time.time >= _launchAt;
         public float CurrentCruiseSpeed { get; private set; }
+        private float _brakeUntil;
+        public bool Braking => IsCruising && (CurrentCruiseSpeed < .2f || Time.time < _brakeUntil);
         public int ChainDepth { get; private set; }
         public Rigidbody Body => _body;
 
@@ -91,6 +93,7 @@ namespace CarCrash
                 // rather than driving through it with effectively infinite mass.
                 targetSpeed = Mathf.Min(targetSpeed, Mathf.Max(0, hit.distance - 2.2f) * 0.7f);
             }
+            if (targetSpeed < CurrentCruiseSpeed - .08f) _brakeUntil = Time.time + .21f;
             CurrentCruiseSpeed = Mathf.MoveTowards(CurrentCruiseSpeed, targetSpeed,
                 (targetSpeed < CurrentCruiseSpeed ? 14f : 2.8f) * Time.fixedDeltaTime);
             var next = _body.position + heading * (CurrentCruiseSpeed * Time.fixedDeltaTime);
@@ -116,6 +119,7 @@ namespace CarCrash
 
         private void RecycleAt(Vector3 position)
         {
+            _brakeUntil = 0;
             // MovePosition performs a continuous sweep. A long pool relocation
             // must teleport off camera instead, or it creates phantom road impacts.
             _body.position = position;
@@ -230,6 +234,7 @@ namespace CarCrash
             if (_hull != null) _hull.sharedMaterial = _originalMaterial;
             _launchAt = Time.time;
             _released = false;
+            _brakeUntil = 0;
             CurrentCruiseSpeed = 0f;
             ChainDepth = 0;
             if (!_body.isKinematic)
