@@ -8,13 +8,13 @@ namespace CarCrash
     {
         public Transform visualRoot;
         public int maximumDetachedParts = 3;
-        public bool IsCrushed => _crushedMeshes.Count > 0;
+        public bool IsCrushed { get; private set; }
 
         private readonly List<Transform> _detachable = new();
         private readonly HashSet<int> _detachedIds = new();
-        private readonly List<(Material material, Color original)> _damagedPaint = new();
+        private readonly List<(Renderer panel, int slot)> _paint = new();
+        private MaterialPropertyBlock _mark;
         private readonly List<(MeshFilter filter, Mesh original, Mesh damaged)> _crushedMeshes = new();
-        private Renderer[] _renderers = Array.Empty<Renderer>();
 
         private void Awake()
         {
@@ -28,7 +28,13 @@ namespace CarCrash
                 return;
             }
 
-            _renderers = visualRoot.GetComponentsInChildren<Renderer>(true);
+            var slots = new List<Material>();
+            foreach (var panel in visualRoot.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                panel.GetSharedMaterials(slots);
+                for (var i = 0; i < slots.Count; i++)
+                    if (slots[i] != null && slots[i].HasProperty("_ImpactMark")) _paint.Add((panel, i));
+            }
             foreach (var candidate in visualRoot.GetComponentsInChildren<Transform>(true))
             {
                 if (candidate == visualRoot ||
@@ -42,12 +48,18 @@ namespace CarCrash
             }
         }
 
-        public void ApplyImpact(Vector3 point, Vector3 relativeVelocity, float impactKmh, int chainDepth)
+        public void ApplyImpact(Vector3 point, Vector3 relativeVelocity, float impactKmh, int chainDepth,
+            Vector3 normal = default)
         {
-            DarkenNearestPanel(point, impactKmh);
-            if (impactKmh < 58f) return;
+            // A fast sideswipe should scrape the paint without tearing off the bumper.
+            var closing = normal.sqrMagnitude < .01f ? impactKmh :
+                Mathf.Min(impactKmh, Mathf.Abs(Vector3.Dot(relativeVelocity, normal)) * 3.6f);
+            MarkPaint(point, Mathf.InverseLerp(12f, 100f, impactKmh));
+            if (!IsCrushed && closing > 38f && TryGetComponent<Rigidbody>(out var body) && body.mass < 3000f)
+                DeformShell(point, Mathf.InverseLerp(38f, 115f, closing), false);
+            if (closing < 58f || maximumDetachedParts <= 0) return;
 
-            var partCount = Mathf.Clamp(1 + Mathf.FloorToInt((impactKmh - 58f) / 48f), 1, maximumDetachedParts);
+            var partCount = Mathf.Clamp(1 + Mathf.FloorToInt((closing - 58f) / 48f), 1, maximumDetachedParts);
             _detachable.Sort((left, right) =>
                 DistanceToPoint(left, point).CompareTo(DistanceToPoint(right, point)));
 
@@ -59,26 +71,39 @@ namespace CarCrash
                     continue;
                 }
 
-                DetachPart(part, point, relativeVelocity, impactKmh, chainDepth);
+                if (DistanceToPoint(part, point) > Mathf.Lerp(1.1f, 1.95f, closing / 180f)) break;
+                DetachPart(part, point, relativeVelocity, closing, chainDepth);
                 detached += 1;
             }
         }
 
         internal void CrushShell(Vector3 worldPoint, float strength)
         {
-            if (visualRoot == null || IsCrushed || !TryGetComponent<BoxCollider>(out var hull)) return;
+            DeformShell(worldPoint, strength, true);
+        }
+
+        private void DeformShell(Vector3 worldPoint, float strength, bool crush)
+        {
+            if (visualRoot == null || _crushedMeshes.Count > 0 || !TryGetComponent<BoxCollider>(out var hull)) return;
 
             var contact = transform.InverseTransformPoint(worldPoint) - hull.center;
             var halfSize = hull.size * .5f;
             var alongLength = Mathf.Abs(contact.z / halfSize.z) >= Mathf.Abs(contact.x / halfSize.x);
             var strikeAxis = alongLength ? Vector3.forward * Mathf.Sign(contact.z) : Vector3.right * Mathf.Sign(contact.x);
             var extent = alongLength ? halfSize.z : halfSize.x;
-            var crushDepth = Mathf.Min(extent * .4f, .63f) * strength;
+            var crushDepth = Mathf.Min(extent * .4f, crush ? .63f : .28f) * strength;
+            var radius = Mathf.Lerp(.72f, 1.5f, strength);
+            var radiusSq = radius * radius;
+            var budget = 30000;
 
             foreach (var filter in visualRoot.GetComponentsInChildren<MeshFilter>())
             {
                 var source = filter.sharedMesh;
                 if (source == null || !source.isReadable || IsWheelPart(filter.transform)) continue;
+                // Large models still show the shader scuff. Bound the CPU and allocation
+                // cost of regular dents when several vehicles collide in the same frame.
+                if (!crush && (source.vertexCount > budget || !filter.TryGetComponent<Renderer>(out var panel) ||
+                    panel.bounds.SqrDistance(worldPoint) > radiusSq)) continue;
 
                 var meshToHull = transform.worldToLocalMatrix * filter.transform.localToWorldMatrix;
                 var hullToMesh = meshToHull.inverse;
@@ -88,6 +113,19 @@ namespace CarCrash
                 {
                     var local = meshToHull.MultiplyPoint3x4(vertices[i]);
                     var offset = local - hull.center;
+                    if (!crush)
+                    {
+                        var delta = offset - contact;
+                        var falloff = 1f - delta.sqrMagnitude / radiusSq;
+                        if (falloff <= 0f) continue;
+                        // A pressed-in center and a lifted lip along the crease.
+                        var dent = falloff * falloff * crushDepth;
+                        local -= strikeAxis * dent;
+                        local.y += dent * Mathf.Clamp(delta.y * 2f, -.22f, .36f);
+                        vertices[i] = hullToMesh.MultiplyPoint3x4(local);
+                        changed = true;
+                        continue;
+                    }
                     var edge = Vector3.Dot(offset, strikeAxis) / extent;
                     var buckle = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.16f, .98f, edge));
                     if (buckle <= .001f) continue;
@@ -98,6 +136,7 @@ namespace CarCrash
                     vertices[i] = hullToMesh.MultiplyPoint3x4(local);
                     changed = true;
                 }
+                budget -= vertices.Length;
                 if (!changed) continue;
 
                 var damaged = Instantiate(source);
@@ -105,9 +144,11 @@ namespace CarCrash
                 damaged.vertices = vertices;
                 damaged.RecalculateNormals();
                 damaged.RecalculateBounds();
+                damaged.UploadMeshData(true);
                 filter.sharedMesh = damaged;
                 _crushedMeshes.Add((filter, source, damaged));
             }
+            IsCrushed = crush && _crushedMeshes.Count > 0;
         }
 
         internal void RestoreCrush()
@@ -118,6 +159,7 @@ namespace CarCrash
                 Destroy(damaged);
             }
             _crushedMeshes.Clear();
+            IsCrushed = false;
         }
 
         private void OnDestroy() => RestoreCrush();
@@ -125,9 +167,7 @@ namespace CarCrash
         internal void RestoreDamage()
         {
             RestoreCrush();
-            foreach (var (material, original) in _damagedPaint)
-                if (material != null) material.color = original;
-            _damagedPaint.Clear();
+            if (_mark != null) MarkPaint(Vector3.zero, 0f);
             foreach (var part in _detachable)
                 if (part != null && _detachedIds.Contains(part.GetInstanceID())) part.gameObject.SetActive(true);
             _detachedIds.Clear();
@@ -141,41 +181,18 @@ namespace CarCrash
             return false;
         }
 
-        private void DarkenNearestPanel(Vector3 point, float impactKmh)
+        private void MarkPaint(Vector3 point, float strength)
         {
-            Renderer nearest = null;
-            var nearestDistance = float.MaxValue;
-            foreach (var renderer in _renderers)
+            if (_paint.Count == 0) return;
+            _mark ??= new MaterialPropertyBlock();
+            foreach (var (panel, slot) in _paint)
             {
-                if (renderer == null || renderer.sharedMaterial == null)
-                {
-                    continue;
-                }
-
-                var distance = Vector3.Distance(renderer.bounds.ClosestPoint(point), point);
-                if (distance >= nearestDistance)
-                {
-                    continue;
-                }
-
-                nearest = renderer;
-                nearestDistance = distance;
-            }
-
-            if (nearest == null)
-            {
-                return;
-            }
-
-            var materials = nearest.materials;
-            var damageAmount = Mathf.InverseLerp(35f, 180f, impactKmh) * 0.58f;
-            foreach (var material in materials)
-            {
-                if (material != null && material.HasProperty("_Color"))
-                {
-                    _damagedPaint.Add((material, material.color));
-                    material.color = Color.Lerp(material.color, new Color(0.045f, 0.035f, 0.03f, 1f), damageAmount);
-                }
+                if (panel == null) continue;
+                var local = strength > 0f ? panel.transform.InverseTransformPoint(point) : Vector3.zero;
+                // Preserve the per-slot TrafficLivery color and leave glass and wheels alone.
+                panel.GetPropertyBlock(_mark, slot);
+                _mark.SetVector("_ImpactMark", new Vector4(local.x, local.y, local.z, strength));
+                panel.SetPropertyBlock(_mark, slot);
             }
         }
 
@@ -183,23 +200,24 @@ namespace CarCrash
         {
             if (!part.gameObject.activeSelf) return;
             _detachedIds.Add(part.GetInstanceID());
-            var bounds = CalculateBounds(part);
             // Throw a disposable copy so recycling restores the complete vehicle.
             var original = part;
             part = Instantiate(original, original.parent, false);
+            // Debris can outlive the recycled vehicle and its short-lived dent meshes.
+            if (_crushedMeshes.Count > 0)
+                foreach (var piece in part.GetComponentsInChildren<MeshFilter>())
+                    foreach (var (_, source, damaged) in _crushedMeshes)
+                        if (piece.sharedMesh == damaged) piece.sharedMesh = source;
             original.gameObject.SetActive(false);
             part.SetParent(null, true);
 
+            var bounds = LocalBounds(part);
             var collider = part.GetComponent<Collider>();
             if (collider == null)
             {
                 var box = part.gameObject.AddComponent<BoxCollider>();
-                box.center = part.InverseTransformPoint(bounds.center);
-                var scale = part.lossyScale;
-                box.size = new Vector3(
-                    bounds.size.x / Mathf.Max(0.01f, Mathf.Abs(scale.x)),
-                    bounds.size.y / Mathf.Max(0.01f, Mathf.Abs(scale.y)),
-                    bounds.size.z / Mathf.Max(0.01f, Mathf.Abs(scale.z)));
+                box.center = bounds.center;
+                box.size = bounds.size;
                 collider = box;
             }
 
@@ -209,7 +227,14 @@ namespace CarCrash
                 body = part.gameObject.AddComponent<Rigidbody>();
             }
 
-            body.mass = Mathf.Clamp(bounds.size.magnitude * 7f, 3f, 38f);
+            // Debris can tumble along the pavement without wedging between the two
+            // chassis. Only these disposable panel contacts are excluded.
+            if (TryGetComponent<Collider>(out var hull)) Physics.IgnoreCollision(collider, hull);
+            var driver = GetComponent<MovingTrafficObstacle>()?.observer;
+            if (driver != null)
+                foreach (var other in driver.GetComponentsInChildren<Collider>())
+                    if (other.enabled && !other.isTrigger) Physics.IgnoreCollision(collider, other);
+            body.mass = Mathf.Clamp(Vector3.Scale(bounds.size, part.lossyScale).magnitude * 7f, 3f, 38f);
             body.interpolation = RigidbodyInterpolation.Interpolate;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             var velocityDirection = relativeVelocity.sqrMagnitude > 0.01f ? relativeVelocity.normalized : transform.forward;
@@ -220,19 +245,26 @@ namespace CarCrash
             Destroy(part.gameObject, 7f);
         }
 
-        private static Bounds CalculateBounds(Transform root)
+        private static Bounds LocalBounds(Transform root)
         {
-            var renderers = root.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0)
+            // World AABBs overestimate the depth of a long bumper on a turning car.
+            var bounds = new Bounds();
+            var initialized = false;
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
             {
-                return new Bounds(root.position, Vector3.one * 0.25f);
+                var toRoot = root.worldToLocalMatrix * renderer.localToWorldMatrix;
+                var box = renderer.localBounds;
+                for (var i = 0; i < 8; i++)
+                {
+                    var corner = new Vector3((i & 1) == 0 ? box.min.x : box.max.x,
+                        (i & 2) == 0 ? box.min.y : box.max.y, (i & 4) == 0 ? box.min.z : box.max.z);
+                    var local = toRoot.MultiplyPoint3x4(corner);
+                    if (!initialized) bounds = new Bounds(local, Vector3.zero);
+                    else bounds.Encapsulate(local);
+                    initialized = true;
+                }
             }
-
-            var bounds = renderers[0].bounds;
-            for (var index = 1; index < renderers.Length; index++)
-            {
-                bounds.Encapsulate(renderers[index].bounds);
-            }
+            bounds.size = Vector3.Max(bounds.size, Vector3.one * .001f);
             return bounds;
         }
 
