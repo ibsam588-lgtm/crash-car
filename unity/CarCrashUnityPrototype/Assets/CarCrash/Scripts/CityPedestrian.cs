@@ -20,6 +20,7 @@ namespace CarCrash
         private Rigidbody _body;
         private Animation _animation;
         private PedestrianGait _gait;
+        private PedestrianAppearance _appearance;
         private Renderer[] _renderers;
         private Rigidbody _carBody;
         private PedestrianRagdoll _ragdoll;
@@ -36,7 +37,10 @@ namespace CarCrash
             _destination = Vector3.Dot(transform.forward, pointB - pointA) > 0 ? pointB : pointA;
             _previous = transform.position;
             if (_animation != null && walkClip != null)
-                _gait = new PedestrianGait(_animation, walkClip, sourceWalkSpeed);
+            {
+                _appearance = new PedestrianAppearance(transform, _animation);
+                _gait = new PedestrianGait(_animation, walkClip, sourceWalkSpeed, _appearance);
+            }
         }
 
         private void FixedUpdate()
@@ -88,6 +92,7 @@ namespace CarCrash
             }
             var heading = _body.rotation;
             var pace = (Yielding ? 4.25f : walkSpeed) * (IsLimping ? .46f : 1f);
+            if (_appearance != null) pace *= _appearance.Pace;
             var speed = blocked ? 0f : PedestrianGait.FacingSpeed(ref heading, delta, pace, Yielding ? 330f : 250f, Time.fixedDeltaTime);
             var desired = (heading * Vector3.forward) * speed;
             var velocity = _body.linearVelocity;
@@ -153,9 +158,15 @@ namespace CarCrash
             return false;
         }
 
+        private void Update()
+        {
+            if (!IsDown && Time.deltaTime > 0f) _appearance?.Restore();
+        }
+
         private void LateUpdate()
         {
             if (IsDown && _ragdoll != null && _ragdoll.HasBody) _ragdoll.ApplyPose();
+            else if (_animation != null && _animation.enabled) _appearance?.Look(player, Yielding);
             if (Time.unscaledTime < _nextVisibility || _renderers == null) return;
             _nextVisibility = Time.unscaledTime + 0.3f;
             var distance = player != null ? Vector3.Distance(transform.position, player.position) : 0f;

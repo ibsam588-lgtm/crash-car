@@ -19,6 +19,7 @@ namespace CarCrash
         private readonly Button[] _drivers = new Button[VehicleCabinOccupant.Characters.Length];
         private readonly RacingHudGraphic[] _outfits = new RacingHudGraphic[VehicleCabinOccupant.Outfits.Length];
         private Text _outfitLabel;
+        private Button _helmetToggle;
         private GarageDriverPortrait _portraitStudio;
         private RawImage _purchasePortrait;
 
@@ -53,6 +54,12 @@ namespace CarCrash
             var root = panel.transform;
             _workshopHeading = FitLine(Label(root, "", inset, 12, contentWidth - 120, 34, 26, White), 16);
             _workshopBalance = WalletChip(root, width - inset - 113, 15, 113);
+            _helmetToggle = ActionButton(root, "Toggle driver helmet", "Helmet on", width - inset - 172,
+                14, 172, 44, () =>
+                {
+                    VehicleCabinOccupant.ToggleHelmet();
+                    SetDriverStyle(VehicleCabinOccupant.Outfit, VehicleCabinOccupant.Character);
+                }, GarageTile, White);
             _workshopVehicle = FitLine(Label(root, "", inset, 46, contentWidth - 120, 22, 14, Muted), 11);
             Rule(root, inset, 74, contentWidth);
             _tuningView = Rect(root, "Performance upgrades", inset, 86, contentWidth, 225).gameObject;
@@ -142,14 +149,18 @@ namespace CarCrash
             _tuningView.SetActive(!driver && owned);
             _purchaseView.SetActive(!driver && !owned);
             SetText(_workshopHeading, driver ? "Driver" : owned ? "Performance" : "Buy car");
-            SetText(_workshopVehicle, driver ? "All vehicles" : GarageName(ride.displayName));
+            SetText(_workshopVehicle, driver ? "All cars" : GarageName(ride.displayName));
             SetText(_workshopBalance, CoastWallet.Balance.ToString("N0"));
+            _workshopBalance.transform.parent.gameObject.SetActive(!driver);
+            _helmetToggle.gameObject.SetActive(driver);
             _spendButton.interactable = true;
             _spendButton.targetGraphic.color = Primary;
             _spendLabel.color = Ink;
             _spendHint.color = Accent;
             if (driver)
             {
+                SetText(_helmetToggle.GetComponentInChildren<Text>(), VehicleCabinOccupant.Helmet ? "Helmet on" : "Helmet off");
+                TintGarageTab(_helmetToggle, VehicleCabinOccupant.Helmet, Accent);
                 _portraitStudio.Capture();
                 for (var i = 0; i < _drivers.Length; i++) TintGarageTab(_drivers[i], i == VehicleCabinOccupant.Character, Accent);
                 for (var i = 0; i < _outfits.Length; i++)

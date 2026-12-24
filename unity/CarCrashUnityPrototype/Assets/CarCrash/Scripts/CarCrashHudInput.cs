@@ -53,6 +53,7 @@ namespace CarCrash
         private ImpactRunLoopDirector _recovery;
         private float _reverseHoldSeconds;
         private MotionSteering _motionSteering;
+        private const string SteeringKey = "CarCrash.SteeringFeel";
         public bool MotionSteeringAvailable => _motionSteering?.Available == true;
         public bool MotionSteeringEnabled => _motionSteering?.Enabled == true;
         public bool MotionSteeringCalibrating => _motionSteering?.Calibrating == true;
@@ -87,6 +88,7 @@ namespace CarCrash
             PlayGames = gameObject.AddComponent<ElysianPlayGames>();
             Soundtrack = ElysianSoundtrack.GetOrCreate();
             _motionSteering = new MotionSteering();
+            vehicle.Steering = (SteeringFeel)Mathf.Clamp(PlayerPrefs.GetInt(SteeringKey, (int)SteeringFeel.Normal), 0, 2);
             RestoreVehiclePaint();
             scoring.SetSimulationPaused(true);
             CameraRig.SetShowcase(true);
@@ -121,7 +123,7 @@ namespace CarCrash
                 return;
             }
             if (HandleDrivingDemoShortcuts()) return;
-            _motionSteering.Step(Time.unscaledDeltaTime);
+            _motionSteering.Step(Time.unscaledDeltaTime, vehicle.Steering);
             if (Hud.SettingsVisible)
             {
                 if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P)) Hud.ShowSettings(false);
@@ -192,6 +194,13 @@ namespace CarCrash
 
         public void SetMotionSteeringEnabled(bool enabled) => _motionSteering?.SetEnabled(enabled);
         public void CenterMotionSteering() => _motionSteering?.Center();
+
+        public void CycleSteeringFeel()
+        {
+            vehicle.Steering = (SteeringFeel)(((int)vehicle.Steering + 1) % 3);
+            PlayerPrefs.SetInt(SteeringKey, (int)vehicle.Steering);
+            PlayerPrefs.Save();
+        }
 
         public void BeginRun()
         {
@@ -571,17 +580,20 @@ namespace CarCrash
         {
             _reverseHoldSeconds = 0f;
             Hud?.ReleaseControls();
+            vehicle?.CenterWheels();
             vehicle?.SetMobileInput(0f, 0f, 0f);
         }
         private void OnApplicationFocus(bool focused)
         {
             _focused = focused;
             if (!focused) PauseRun();
+            else CenterMotionSteering();
         }
         private void OnApplicationPause(bool paused)
         {
             _focused = !paused;
             if (paused) PauseRun();
+            else CenterMotionSteering();
         }
         private void OnDestroy()
         {

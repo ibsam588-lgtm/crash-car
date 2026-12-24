@@ -97,6 +97,8 @@ PY
     apps=("$signing_dir/ipa-check/Payload/"*.app)
     [[ "${#apps[@]}" -eq 1 ]] || { echo 'Expected exactly one signed app'; exit 1; }
     codesign --verify --deep --strict "${apps[0]}"
+    python3 ci/ios/verify_archive.py "$signing_dir/ipa-check" "$CRASH_IOS_VERSION" \
+      "$CRASH_IOS_BUILD_NUMBER" --exported --ads --sdk "$CRASH_IOS_SDK"
     cd "$signing_dir"
     xcrun altool --upload-app --type ios --file "${ipas[0]}" --apiKey "$IOS_ASC_API_KEY_ID" --apiIssuer "$IOS_ASC_API_ISSUER_ID"
     ;;
