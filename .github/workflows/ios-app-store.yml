@@ -123,6 +123,7 @@ jobs:
         env:
           CRASH_IOS_UPLOAD: ${{ inputs.upload }}
         run: |
+          set -o pipefail
           options=()
           verification=()
           if [[ "$CRASH_IOS_UPLOAD" != "true" ]]; then options+=(CODE_SIGNING_ALLOWED=NO); fi
