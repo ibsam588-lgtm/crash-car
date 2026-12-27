@@ -100,6 +100,9 @@ namespace CarCrash
 
         public static float Step(float current, float target, float speedKmh, float dt, SteeringFeel feel)
         {
+            // A negative MoveTowards step pushes the wheel away from centre,
+            // even with both the steering command and the current angle at zero.
+            if (!float.IsFinite(dt) || dt <= 0f) return current;
             // Unwind promptly when released. On a reversal, only the time left
             // after crossing centre can be spent turning the opposite way.
             const float returnRate = 8f;
@@ -111,7 +114,7 @@ namespace CarCrash
                 dt -= toCenter;
             }
             var response = feel == SteeringFeel.Soft ? .78f : feel == SteeringFeel.Sport ? 1.28f : 1f;
-            var turnRate = Mathf.Lerp(4.4f, 2.65f, Mathf.InverseLerp(18f, 120f, speedKmh)) * response;
+            var turnRate = Mathf.Lerp(5.5f, 4.1f, Mathf.InverseLerp(18f, 120f, speedKmh)) * response;
             var rate = Mathf.Abs(target) < Mathf.Abs(current) ? returnRate : turnRate;
             return Mathf.MoveTowards(current, target, rate * dt);
         }
@@ -121,9 +124,29 @@ namespace CarCrash
             // Keep tight parking turns and reverse control. At highway speed
             // a short tap trims the line without throwing the car across it.
             var speed = Mathf.InverseLerp(15f, 130f, speedKmh);
-            var travel = Mathf.SmoothStep(1.22f, .38f, speed);
-            var initialGain = Mathf.Lerp(.84f, .46f, speed);
+            var travel = Mathf.SmoothStep(1.22f, .43f, speed);
+            var initialGain = Mathf.Lerp(.84f, .50f, speed);
             return command * Mathf.Lerp(initialGain, 1f, Mathf.Abs(command)) * travel;
+        }
+
+        // Radians per second squared. Let go of the old turn as soon as the
+        // driver lifts or reverses, while the wheels are still unwinding.
+        public static float YawAcceleration(float command, float input, float wheelDegrees,
+            float forwardSpeed, float wheelbase, float yawRate)
+        {
+            var unwinding = command * input <= 0f;
+            var target = 0f;
+            if (!unwinding)
+            {
+                // Signed bicycle model for close turns and reversing. At speed,
+                // bound lateral acceleration (speed * yaw rate) by stick travel
+                // so a small correction never requests a full corner.
+                var geometric = forwardSpeed * Mathf.Tan(wheelDegrees * Mathf.Deg2Rad) / Mathf.Max(1.5f, wheelbase);
+                var limit = 24f * Mathf.Abs(command) / Mathf.Max(14f, Mathf.Abs(forwardSpeed));
+                target = Mathf.Clamp(geometric, -limit, limit);
+            }
+            var gain = unwinding || yawRate * target < 0f ? 9f : 5f;
+            return Mathf.Clamp((target - yawRate) * gain, -4f, 4f);
         }
     }
 }

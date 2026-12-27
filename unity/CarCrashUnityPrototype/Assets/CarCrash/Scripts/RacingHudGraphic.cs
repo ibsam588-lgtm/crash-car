@@ -7,8 +7,8 @@ namespace CarCrash
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed partial class RacingHudGraphic : MaskableGraphic
     {
-        public enum Shape { Panel, Gauge, Radar, Atmosphere, CityMap, Circle, Icon, CoursePreview, ImpactArt, RaceArt, CoastArt, HomeShade, RaceStripe }
-        public enum Symbol { Play, ArrowLeft, ArrowRight, Map, Camera, Recover, Pause, Garage, Bolt, Plus, Minus, Locate, Lock, Day, Sunset, Night, Sliders, Cloud, Gift, Flag, Network, Guide, Burst, Compass, SteerLeft, SteerRight, Shield }
+        public enum Shape { Panel, Gauge, Radar, Atmosphere, CityMap, Circle, Icon, CoursePreview, ImpactArt, RaceArt, CoastArt, HomeShade, RaceStripe, WantedStars }
+        public enum Symbol { Play, ArrowLeft, ArrowRight, Map, Camera, Recover, Pause, Garage, Bolt, Plus, Minus, Locate, Lock, Day, Sunset, Night, Sliders, Cloud, Gift, Flag, Network, Guide, Burst, Compass, SteerLeft, SteerRight, Shield, Check, Ramp }
         public Symbol symbol;
         public float cornerRadius=16,strokeWidth=1;
         public Color borderColor=CoastalHudTheme.Border;
@@ -19,6 +19,8 @@ namespace CarCrash
         public bool showroom;
         public Transform player;
         public MovingTrafficObstacle[] traffic;
+        public StreetCompetition competition;
+        public bool showRamps;
         public BoxCollider[] cityBuildings;
         public CityNavigator navigation;
         public ImpactMission mission;
@@ -56,6 +58,7 @@ namespace CarCrash
                     }
                     break;
                 case Shape.Gauge: Gauge(vh, r); break;
+                case Shape.WantedStars: WantedStars(vh, r); break;
                 case Shape.Radar: Radar(vh, r); break;
                 case Shape.CityMap: Radar(vh,r);break;
                 case Shape.Atmosphere: Atmosphere(vh, r); break;
@@ -108,6 +111,10 @@ namespace CarCrash
             void L(float x,float y,float a,float b)=>Line(vh,P(x,y),P(a,b),Mathf.Max(1.5f,r.width*.075f),color);
             switch(symbol)
             {
+                case Symbol.Check:
+                    L(.12f,.52f,.39f,.23f); L(.39f,.23f,.89f,.8f); break;
+                case Symbol.Ramp:
+                    RampArrow(vh,r.center,Vector2.up,r.width*.42f,color); break;
                 case Symbol.Sliders:
                     L(.1f,.7f,.9f,.7f); L(.1f,.3f,.9f,.3f);
                     Disc(vh,P(.33f,.7f),r.width*.115f,color); Disc(vh,P(.69f,.3f),r.width*.115f,color);break;
@@ -212,6 +219,31 @@ namespace CarCrash
             }
         }
 
+        private void WantedStars(VertexHelper vh, Rect r)
+        {
+            var step = r.width / 5f;
+            var radius = Mathf.Min(step * .47f, r.height * .5f);
+            var outline = new Color(color.r, color.g, color.b, .74f);
+            // Alternate the five points with the five inner corners. The unfilled
+            // stars use the same outline, independent of the current font.
+            for (var i = 0; i < 10; i++)
+            {
+                var angle = i * Mathf.PI / 5f;
+                _outer[i] = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * (i % 2 == 0 ? radius : radius * .48f);
+            }
+            for (var star = 0; star < 5; star++)
+            {
+                var center = new Vector2(r.xMin + (star + .5f) * step, r.center.y);
+                for (var i = 0; i < 10; i++)
+                {
+                    var a = _outer[i];
+                    var b = _outer[(i + 1) % 10];
+                    if (star < value) Triangle(vh, center, center + a, center + b, color);
+                    else Four(vh, center + a, center + b, center + b * .69f, center + a * .69f, outline, outline);
+                }
+            }
+        }
+
         private void Radar(VertexHelper vh, Rect r)
         {
             Panel(vh, r);
@@ -225,6 +257,28 @@ namespace CarCrash
             var scale=overview ? Mathf.Min(inner.width/spanX,inner.height/spanZ) : 0;
             Vector2 Map(Vector3 world) => new(inner.center.x+(world.x-center.x)*(overview ? scale : inner.width/spanX),
                 inner.center.y+(world.z-center.z)*(overview ? scale : inner.height/spanZ));
+            // Give the road a visible eastern boundary. The sand and docks are
+            // landmarks beyond the driving limit, never an extension of a route.
+            void CoastBand(float west, float east, float south, float north, Color tint)
+            {
+                var a = Map(new Vector3(west, 0, south));
+                var b = Map(new Vector3(east, 0, north));
+                var min = Vector2.Max(inner.min, a);
+                var max = Vector2.Min(inner.max, b);
+                if (min.x < max.x && min.y < max.y) Quad(vh, min, max, tint);
+            }
+            if (Map(new Vector3(CityRoadNetwork.MaxX,0,0)).x < inner.xMax)
+            {
+                CoastBand(CityRoadNetwork.MaxX, overview ? 383 : 440, CityRoadNetwork.MinZ, CityRoadNetwork.MaxZ, new Color32(17,55,81,255));
+                CoastBand(CityRoadNetwork.MaxX, 322, CityRoadNetwork.MinZ, 493, new Color32(118,105,73,255));
+                CoastBand(322, 326, CityRoadNetwork.MinZ, 493, new Color32(39,102,117,255));
+                CoastBand(CityRoadNetwork.MaxX, 314, 493, 639, new Color32(54,120,129,255));
+                for (int i = 0; i < 3; i++)
+                {
+                    float z = i == 0 ? 530 : i == 1 ? 565 : 598;
+                    CoastBand(314, 357, z-2, z+2, new Color32(118,105,73,255));
+                }
+            }
             if (cityBuildings != null)
             {
                 foreach (var building in cityBuildings)
@@ -256,7 +310,8 @@ namespace CarCrash
                 Quad(vh, new Vector2(Mathf.Max(inner.xMin,Map(new Vector3(CityRoadNetwork.MinX,0,crossing)).x), Mathf.Max(inner.yMin, y - width * .5f)),
                     new Vector2(Mathf.Min(inner.xMax,Map(new Vector3(CityRoadNetwork.MaxX,0,crossing)).x), Mathf.Min(inner.yMax, y + width * .5f)), CoastalHudTheme.MapRoad);
             }
-            var coastSouth=Map(new Vector3(296,0,-385));var coastNorth=Map(new Vector3(296,0,615));
+            var coastSouth=Map(new Vector3(CityRoadNetwork.CoastX,0,CityRoadNetwork.CoastStart));
+            var coastNorth=Map(new Vector3(CityRoadNetwork.CoastX,0,CityRoadNetwork.CoastEnd));
             if(coastSouth.x>=inner.xMin&&coastSouth.x<=inner.xMax&&coastNorth.y>=inner.yMin&&coastSouth.y<=inner.yMax)
                 Line(vh,new Vector2(coastSouth.x,Mathf.Max(inner.yMin,coastSouth.y)),new Vector2(coastNorth.x,Mathf.Min(inner.yMax,coastNorth.y)),Mathf.Max(2,14*(overview ? scale : inner.width/spanX)),CoastalHudTheme.MapRoad);
             if (mission?.Course != null || navigation != null)
@@ -273,12 +328,50 @@ namespace CarCrash
                     Line(vh,a,b,overview ? 3 : 2.5f,accent);
                 }
             }
-            for(var i=0;i<CityRoadNetwork.Places.Length;i++)
+            var p = Map(player.position);
+            // Missions use their own checkpoint line. No unrelated city pins over it.
+            if (mission?.Course == null && (!overview || !showRamps))
             {
-                var marker=Map(CityRoadNetwork.Places[i].position);if(!inner.Contains(marker))continue;
-                var active=navigation!=null&&navigation.Destination==i;
-                Disc(vh,marker,overview ? (active ? 13 : 11) : 5f,CoastalHudTheme.Ink);
-                Disc(vh,marker,overview ? 9f : 3.5f,active ? CoastalHudTheme.Amber : accent);
+                for (int i = 0; i < CityRoadNetwork.Places.Length; i++)
+                {
+                    var marker = Map(CityRoadNetwork.Places[i].position);
+                    if (!inner.Contains(marker)) continue;
+                    var active = navigation != null && navigation.Destination == i;
+                    var visited = navigation != null && (navigation.VisitedMask & (1 << i)) != 0;
+                    var ink = CoastalHudTheme.Ink;
+                    if (overview)
+                    {
+                        var offset = PlacePinOffset(marker - p);
+                        if (offset != Vector2.zero) Line(vh, marker, marker + offset, 2, CoastalHudTheme.Muted);
+                        marker += offset;
+                    }
+                    Disc(vh, marker, overview ? (active ? 16 : 14) : 5f, ink);
+                    Disc(vh, marker, overview ? 12f : 3.5f, active ? CoastalHudTheme.Amber : visited ? accent : CoastalHudTheme.Cream);
+                    if (overview && visited)
+                    {
+                        var check = marker + new Vector2(11, 11);
+                        Disc(vh, check, 7f, ink);
+                        Line(vh, check + Vector2.left * 4, check + new Vector2(-1, -3), 2, accent);
+                        Line(vh, check + new Vector2(-1, -3), check + new Vector2(4, 3), 2, accent);
+                    }
+                }
+            }
+            if (mission?.Course == null && (!overview || showRamps))
+            {
+                int placed = 0;
+                for (int i = 0; i < StuntRamps.Specs.Length; i++)
+                {
+                    var spec = StuntRamps.Specs[i];
+                    var marker = Map(spec.position);
+                    if (!inner.Contains(marker)) continue;
+                    var heading = spec.yaw == 0 ? Vector2.up : Vector2.down;
+                    float size = overview ? 10 : 6;
+                    var spot = MapMarkerSpot(inner, p, marker, size, placed++);
+                    if (overview) Line(vh, marker, spot, 2, CoastalHudTheme.Muted);
+                    Disc(vh, spot, size + 1, CoastalHudTheme.Ink);
+                    RampArrow(vh, spot, heading, size * .77f,
+                        navigation != null && navigation.RampDestination == i ? CoastalHudTheme.Amber : accent);
+                }
             }
             if (traffic != null)
             {
@@ -290,13 +383,151 @@ namespace CarCrash
                     Disc(vh, point, 2f, target.IsReleased ? CoastalHudTheme.Coral : CoastalHudTheme.Muted);
                 }
             }
-            var p = Map(player.position);
+            if (competition != null && competition.FieldSize > 1)
+            {
+                int placed = 0;
+                for (int i = 0; i < competition.FieldSize - 1; ++i)
+                    if (competition.TryGetRival(i, out var rival, out var leading))
+                        RivalMarker(vh, inner, p, Map(rival.position), rival.forward, i, leading, placed++);
+            }
+            if (competition != null && competition.WantedLevel > 0)
+            {
+                var placed = 0;
+                for (var i = 0; i < 5; i++)
+                    if (competition.TryGetPursuer(i, out var position))
+                        PoliceMarker(vh, inner, p, Map(position), overview ? 1.3f : 1f, placed++);
+            }
             Disc(vh,p,10,new Color(accent.r,accent.g,accent.b,.38f));
             Disc(vh,p,7.5f,CoastalHudTheme.Ink);
             var direction = new Vector2(player.forward.x, player.forward.z).normalized;
             var side = new Vector2(-direction.y, direction.x);
             Triangle(vh, p + direction * 7, p - direction * 4 + side * 5, p - direction * 4 - side * 5, Color.white);
         }
+
+        internal static Vector2 PlacePinOffset(Vector2 fromPlayer) =>
+            fromPlayer.sqrMagnitude < 24f * 24f ? Vector2.right * (fromPlayer.x < 0 ? -25 : 25) : Vector2.zero;
+
+        private static void RampArrow(VertexHelper vh, Vector2 center, Vector2 forward, float radius, Color tint)
+        {
+            var wing = new Vector2(-forward.y, forward.x) * radius * .72f;
+            for (var row = 0; row < 2; row++)
+            {
+                var tip = center + forward * radius * (row == 0 ? .72f : -.06f);
+                var tail = tip - forward * radius * .58f;
+                Line(vh, tail + wing, tip, radius * .36f, tint);
+                Line(vh, tip, tail - wing, radius * .36f, tint);
+            }
+        }
+
+        // Separate nearby bearings on the small radar. Reuse the panel's scratch
+        // vertices once its geometry has been submitted to avoid per-frame garbage.
+        private Vector2 MapMarkerSpot(Rect bounds, Vector2 driver, Vector2 target, float size, int placed)
+        {
+            var delta = target - driver;
+            var direction = delta.sqrMagnitude < .001f ? Vector2.up : delta.normalized;
+            var center = driver + direction * Mathf.Max(delta.magnitude, 9f + size);
+            var inset = Vector2.one * size;
+            var step = Mathf.Abs(direction.y) > Mathf.Abs(direction.x) ? Vector2.right : Vector2.up;
+            Vector2 spot = default;
+            for (int attempt = 0; attempt <= 6; attempt++)
+            {
+                int shift = ((attempt + 1) / 2) * (attempt % 2 == 0 ? -1 : 1);
+                var candidate = center + step * (shift * (size * 2f + 1));
+                candidate = Vector2.Min(bounds.max - inset, Vector2.Max(bounds.min + inset, candidate));
+                if (attempt == 0) spot = candidate;
+                if ((candidate - driver).sqrMagnitude < (size + 8) * (size + 8)) continue;
+                bool blocked = false;
+                for (int j = 0; j < placed; j++)
+                    if ((candidate - _outer[j]).sqrMagnitude < 4 * size * size) { blocked = true; break; }
+                if (blocked) continue;
+                spot = candidate;
+                break;
+            }
+            _outer[placed] = spot;
+            return spot;
+        }
+
+        private void RivalMarker(VertexHelper vh, Rect bounds, Vector2 driver, Vector2 target, Vector3 forward,
+            int index, bool leading, int placed)
+        {
+            var bearing = target - driver;
+            var heading = new Vector2(forward.x, forward.z).normalized;
+            if (!bounds.Contains(target))
+            {
+                // An opponent off-screen gets an edge arrow at the true bearing.
+                heading = bearing.normalized;
+                var ray = target - bounds.center;
+                var inset = bounds.size * .5f - Vector2.one * 6;
+                target = bounds.center + ray / Mathf.Max(Mathf.Abs(ray.x) / inset.x, Mathf.Abs(ray.y) / inset.y);
+            }
+            var center = MapMarkerSpot(bounds, driver, target, 6, placed);
+            var side = new Vector2(-heading.y, heading.x);
+            var tint = index == 0 ? CoastalHudTheme.Coral : index == 1 ? new Color(.30f,.77f,1f) : CoastalHudTheme.Amber;
+            var tail = center - heading * 3f;
+            Disc(vh, center, 6.2f, leading ? Color.white : CoastalHudTheme.Ink);
+            if (leading) Disc(vh, center, 4.9f, CoastalHudTheme.Ink);
+            Triangle(vh, center + heading * 4.6f, tail + side * 3.8f, tail - side * 3.8f, tint);
+        }
+
+        private void PoliceMarker(VertexHelper vh, Rect bounds, Vector2 playerPoint, Vector2 point, float size, int placed)
+        {
+            Color red = new Color32(255, 67, 83, 255);
+            Color blue = new Color32(59, 163, 255, 255);
+            var ink = CoastalHudTheme.Ink;
+            var delta = point - playerPoint;
+            var direction = delta.sqrMagnitude < .001f ? Vector2.up : delta.normalized;
+            bool outside = !bounds.Contains(point);
+            var border = (outside ? Vector2.one * 8f : new Vector2(6f, 3.5f)) * size;
+            if (outside)
+            {
+                // Intersect the bearing with the inset map edge. Clamping x and y
+                // independently would point every distant unit towards a corner.
+                var ray = point - bounds.center;
+                var inset = bounds.size * .5f - border;
+                point = bounds.center + ray / Mathf.Max(Mathf.Abs(ray.x) / inset.x, Mathf.Abs(ray.y) / inset.y);
+            }
+            // Keep the light bar visible beside the player's arrow during contact.
+            else if (delta.magnitude < 9f + 6f * size) point = playerPoint + direction * (9f + 6f * size);
+
+            // Separate units on the same bearing by up to two marker widths.
+            // Panel has finished drawing, so reuse its scratch space on each map.
+            var stride = Mathf.Abs(direction.y) > Mathf.Abs(direction.x) ? Vector2.right * 14f : Vector2.up * 10f;
+            var origin = point;
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                var step = ((attempt + 1) / 2) * (attempt % 2 == 0 ? -1 : 1);
+                var candidate = Vector2.Min(bounds.max - border, Vector2.Max(bounds.min + border, origin + stride * (step * size)));
+                if (attempt == 0) point = candidate;
+                var blocked = false;
+                for (var j = 0; j < placed; j++)
+                {
+                    var gap = candidate - _outer[j];
+                    if (Mathf.Abs(gap.x) < 13f * size && Mathf.Abs(gap.y) < 9f * size) { blocked = true; break; }
+                }
+                if (blocked) continue;
+                point = candidate;
+                break;
+            }
+            _outer[placed] = point;
+            if (outside)
+            {
+                var side = new Vector2(-direction.y, direction.x) * size;
+                var forward = direction * size;
+                var tip = point + forward * 5f;
+                var tail = point - forward * 3f;
+                Triangle(vh, tip + forward * 2f, tail + side * 7f - forward, tail - side * 7f - forward, ink);
+                Triangle(vh, tip, tail + side * 5f, tail, red);
+                Triangle(vh, tip, tail, tail - side * 5f, blue);
+                return;
+            }
+
+            Quad(vh, point - border, point + border, ink);
+            var light = new Vector2(5f, 2.5f) * size;
+            Quad(vh, point - light, point + new Vector2(0, light.y), red);
+            Quad(vh, point - new Vector2(0, light.y), point + light, blue);
+            Line(vh, point - Vector2.up * light.y, point + Vector2.up * light.y, size, Color.white);
+        }
+
         private void CoursePreview(VertexHelper vh, Rect rect)
         {
             Panel(vh, rect);
@@ -347,6 +578,13 @@ namespace CarCrash
                 point.y = Mathf.Clamp(point.y, inset.yMin - 7, inset.yMax + 7);
                 var forward = new Vector2(player.forward.x, player.forward.z).normalized;
                 var side = new Vector2(-forward.y, forward.x);
+                if (competition != null && competition.FieldSize > 1)
+                {
+                    int placed = 0;
+                    for (int i = 0; i < competition.FieldSize - 1; i++)
+                        if (competition.TryGetRival(i, out var rival, out var leading))
+                            RivalMarker(vh, inset, point, Map(rival.position), rival.forward, i, leading, placed++);
+                }
                 Triangle(vh, point + forward * 9, point - forward * 6 + side * 6, point - forward * 6 - side * 6, Color.white);
             }
         }

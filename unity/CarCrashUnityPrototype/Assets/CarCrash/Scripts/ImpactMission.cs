@@ -10,6 +10,7 @@ namespace CarCrash
         private ImpactCourseStage _stage;
         private Vector3 _previous;
         private int _gateIndex;
+        private int _sprintDeadline;
         private float _noticeUntil;
         private string _notice;
 
@@ -33,8 +34,9 @@ namespace CarCrash
 
         public int HitsOf(ImpactTargetKind kind) => _hits[(int)kind];
 
-        public void Prepare(ImpactCourse course, ArcadeVehicleController vehicle, VehicleGarage garage)
+        public void Prepare(ImpactCourse course, ArcadeVehicleController vehicle, VehicleGarage garage, int sprintDeadline = 0)
         {
+            _sprintDeadline = sprintDeadline;
             Course = course;
             VehicleBody = vehicle.GetComponent<Rigidbody>();
             _stage = new ImpactCourseStage(this, garage != null && garage.vehicles.Length > 0 ? garage.vehicles[0].visualPrefab : null);
@@ -54,10 +56,21 @@ namespace CarCrash
 
         public void SyncPosition() => _previous = VehicleBody.position;
 
+        // Recovery returns to the beginning of this leg. Its turns may already
+        // have been consumed even though the next gate hasn't been reached.
+        public void RestoreCheckpointRoute()
+        {
+            SyncPosition();
+            if (!Running || NextGate == null) return;
+            _noticeUntil = 0f;
+            RebuildGuidance();
+        }
+
         public void Step(float elapsed)
         {
             if (!Running) return;
-            if (Course.TimeLimit > 0 && elapsed >= Course.TimeLimit)
+            // A sprint finish exactly on the stated goal still counts.
+            if (_sprintDeadline > 0 ? elapsed > _sprintDeadline : Course.TimeLimit > 0 && elapsed >= Course.TimeLimit)
             {
                 TimedOut = true;
                 Stop();
@@ -125,10 +138,15 @@ namespace CarCrash
 
         private void ShowNextGate()
         {
+            RebuildGuidance();
+            _stage.ShowGate(_gateIndex);
+        }
+
+        private void RebuildGuidance()
+        {
             _guidance.Clear();
             _guidance.AddRange(NextGate.Turns);
             _guidance.Add(NextGate.Position);
-            _stage.ShowGate(_gateIndex);
         }
 
         private void Notice(string text, float seconds)

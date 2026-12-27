@@ -20,7 +20,7 @@ namespace CarCrash
         private bool _narrow;
         private Vector3 _offset, _position, _velocity;
         private Quaternion _rotation;
-        private float _step, _stride;
+        private float _step, _stride, _trot;
 
         private void Awake()
         {
@@ -71,12 +71,13 @@ namespace CarCrash
             if (_walker != null)
             {
                 float side = -curb.x;
+                float lane = Mathf.Clamp((target.x - _walker.avenueCenterX) * side, 9.98f, 11.32f);
                 // Walk single file by raised palm beds. The collision box is
                 // wider than the tree trunk, so probe the paving at paw height.
                 if (Time.time >= _nextLook)
                 {
                     _nextLook = Time.time + .1f;
-                    var probe = new Vector3(_walker.avenueCenterX + side * 11.26f, .295f, target.z);
+                    var probe = new Vector3(_walker.avenueCenterX + side * lane, .295f, target.z);
                     int count = Physics.OverlapBoxNonAlloc(probe, new Vector3(.19f,.09f,1.85f), _fixtures,
                         Quaternion.identity, ~0, QueryTriggerInteraction.Ignore);
                     _narrow = false;
@@ -87,27 +88,36 @@ namespace CarCrash
                         break;
                     }
                 }
-                if (_narrow) target += owner.transform.forward * .41f;
-                target.x = _walker.avenueCenterX + side * Mathf.Clamp((target.x-_walker.avenueCenterX)*side,
-                    _narrow ? 11.68f : 11.04f,11.75f);
+                if (_narrow)
+                {
+                    target += owner.transform.forward * .41f;
+                    lane = Mathf.Clamp((owner.transform.position.x - _walker.avenueCenterX) * side, 10.05f, 11.75f);
+                }
+                target.x = _walker.avenueCenterX + side * lane;
             }
             var previous = _position;
-            if ((_position - target).sqrMagnitude > 2.25f)
+            // Reserve snapping for owner relocation. During normal turns, slow
+            // the paws until the chest has turned towards the return path.
+            if ((_position - target).sqrMagnitude > 9f)
             {
                 _position = target;
+                _rotation = owner.transform.rotation;
                 _velocity = Vector3.zero;
                 previous = target;
             }
-            _position = Vector3.SmoothDamp(_position, target, ref _velocity, .16f, 7f, deltaTime);
-            _position.y = target.y;
-            var movement = Vector3.ProjectOnPlane(_position - previous, Vector3.up) / deltaTime;
-            var pace = movement.magnitude;
-            var facing = pace > .18f ? movement : Vector3.ProjectOnPlane(owner.transform.forward, Vector3.up);
+            var next = Vector3.SmoothDamp(_position, target, ref _velocity, .16f, 7f, deltaTime);
+            var movement = Vector3.ProjectOnPlane(next - previous, Vector3.up) / deltaTime;
+            var facing = movement.sqrMagnitude > .0324f ? movement : Vector3.ProjectOnPlane(owner.transform.forward, Vector3.up);
             if (facing.sqrMagnitude > .01f)
-                _rotation = Quaternion.RotateTowards(_rotation, Quaternion.LookRotation(facing), 380f * deltaTime);
+                _rotation = Quaternion.RotateTowards(_rotation, Quaternion.LookRotation(facing), 495f * deltaTime);
+            var alignment = Vector3.Dot(_rotation * Vector3.forward, movement.normalized);
+            _position = Vector3.Lerp(previous, next, Mathf.InverseLerp(-.1f, .85f, alignment));
+            _position.y = target.y;
+            var pace = Vector3.ProjectOnPlane(_position - previous, Vector3.up).magnitude / deltaTime;
             transform.SetPositionAndRotation(_position, _rotation);
-            var strideLength = Mathf.Lerp(.48f,.81f,Mathf.InverseLerp(.75f,3.7f,pace));
-            _step = Mathf.Repeat(_step + deltaTime * Mathf.Min(pace / strideLength,4.2f), 1f);
+            _trot = Mathf.MoveTowards(_trot, Mathf.InverseLerp(1.05f,2.45f,pace), 2.7f * deltaTime);
+            var strideLength = Mathf.Lerp(.51f,.93f,Mathf.InverseLerp(.75f,4.3f,pace));
+            _step = Mathf.Repeat(_step + deltaTime * Mathf.Min(pace / strideLength,4.65f), 1f);
             _stride = Mathf.MoveTowards(_stride, Mathf.InverseLerp(.04f,.55f,pace), 6f*deltaTime);
             var wag = Mathf.Sin(Time.time*8.1f) * Mathf.Lerp(26f,12f,_stride);
             if (_joints != null) Pose(strideLength, wag);
@@ -129,7 +139,15 @@ namespace CarCrash
                 var other = _leftKnuckle != null ? Vector3.Lerp(_left.position,_leftKnuckle.position,.78f) : _left.position;
                 hand = Vector3.Lerp(hand,other,_leftGrip);
             }
-            var collar = transform.TransformPoint(new Vector3(Mathf.Lerp(-.065f,.065f,_leftGrip),.537f,.19f));
+            var tie = new Vector3(Mathf.Lerp(-.065f,.065f,_leftGrip),.537f,.175f);
+            var collar = transform.TransformPoint(tie);
+            if (_joints != null)
+            {
+                // Use the same two bones as the collar so the leash follows
+                // the neck when the dog turns to look towards a passing car.
+                collar = Vector3.Lerp(_joints[0].TransformPoint(tie-_rest[0]),
+                    _joints[CompanionSkin.Head].TransformPoint(tie-_rest[CompanionSkin.Head]), .46f);
+            }
             var slack = Mathf.Clamp((1.12f - Vector3.Distance(hand,collar)) * .51f, .012f,.185f);
             for (int i=0;i<9;i++)
             {
@@ -141,8 +159,10 @@ namespace CarCrash
         private void Pose(float strideLength, float wag)
         {
             var wave = Mathf.Sin(_step * Mathf.PI * 4f);
-            var bounce = Vector3.up * (.009f * wave * _stride + .003f * Mathf.Sin(Time.time*3.8f));
+            var sway = Mathf.Sin(_step * Mathf.PI * 2f) * _stride * (1f - _trot);
+            var bounce = Vector3.up * ((.004f + .006f * _trot) * wave * _stride + .003f * Mathf.Sin(Time.time*3.8f));
             _joints[0].localPosition = _rest[0] + bounce;
+            _joints[0].localRotation = Quaternion.Euler(0, sway * 2.3f, sway * 1.5f);
             var look = Mathf.Sin(Time.time*1.8f)*6f;
             if (_walker != null && _walker.player != null)
             {
@@ -160,13 +180,14 @@ namespace CarCrash
             brush.localRotation = Quaternion.Euler(5f*wave*_stride,wag,0f);
             for (int i = 0; i < 4; i++)
             {
-                // Diagonal pairs advance together. During stance, paw speed
-                // cancels the dog's forward travel, with a shorter swing at a walk.
-                var t = Mathf.Repeat(_step + (i is 0 or 3 ? 0f : .5f),1f);
-                var contact = Mathf.Lerp(.58f,.39f,Mathf.InverseLerp(.48f,.81f,strideLength));
+                // Four distinct paw falls at a walk. The back paws gradually
+                // synchronise with the opposite front paw as the dog trots.
+                var phase = (i is 0 or 3 ? 0f : .5f) - (i < 2 ? 0 : .25f * (1f - _trot));
+                var t = Mathf.Repeat(_step + phase,1f);
+                var contact = Mathf.Lerp(.62f,.39f,Mathf.InverseLerp(.51f,.81f,strideLength));
                 var swing = Mathf.InverseLerp(contact,1,t);
                 var reach = t < contact ? .5f - t/contact : -.5f * Mathf.Cos(Mathf.PI*swing);
-                var lift = Mathf.Sin(swing*Mathf.PI) * .082f;
+                var lift = Mathf.Sin(swing*Mathf.PI) * (.045f + .037f * _trot);
                 var j = CompanionSkin.FirstLeg + i*3;
                 var hip = _rest[j] + bounce;
                 var paw = _rest[j+2] + new Vector3(0,lift,reach*contact*strideLength)*_stride;

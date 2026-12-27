@@ -74,7 +74,8 @@ namespace CarCrash
                     ride.steering += 2f;
                     break;
                 case GaragePart.Armor:
-                    ride.impactResistance += (1f - ride.impactResistance) * .12f;
+                    // Preserve meaningful gains for heavier vehicles at each paid level.
+                    ride.impactResistance += (1f - ride.impactResistance) * .23f;
                     break;
             }
         }

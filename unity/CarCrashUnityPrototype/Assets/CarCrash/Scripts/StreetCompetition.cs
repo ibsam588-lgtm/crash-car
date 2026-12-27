@@ -6,6 +6,11 @@ namespace CarCrash
     public sealed partial class CarCrashHudInput
     {
         public StreetCompetition Competition { get; } = new();
+
+        private void FixedUpdate()
+        {
+            if (Phase == RunPhase.Driving) Competition.StepPatrolPhysics();
+        }
     }
 
     public sealed partial class StreetCompetition
@@ -29,6 +34,22 @@ namespace CarCrash
         public float RivalDistance(int index) => _line == null || index < 0 || index >= _rivals.Length
             ? 0f : Mathf.Min(_line.Length, _rivals[index].Meters);
 
+        // Read the same transforms used by the race, including a ghosted close pass.
+        public bool TryGetRival(int index, out Transform car, out bool leader)
+        {
+            car = null;
+            leader = false;
+            if (_line == null || (uint)index >= _rivals.Length) return false;
+            var rival = _rivals[index];
+            if (rival == null || rival.FinishTime > 0f || !rival.Car.Root.gameObject.activeInHierarchy) return false;
+            car = rival.Car.Root;
+            leader = Position > 1;
+            for (int i = 0; leader && i < _rivals.Length; i++)
+                if (_rivals[i].Meters > rival.Meters || (i < index && _rivals[i].Meters == rival.Meters))
+                    leader = false;
+            return true;
+        }
+
         public void Begin(CarCrashHudInput game)
         {
             if (_game != null || game.DrivingDemoActive || game.IsDuel || game.DailyTrial || game.Garage == null) return;
@@ -42,10 +63,11 @@ namespace CarCrash
             var course = game.SelectedCourse;
             _line = new StreetRaceLine(course);
             var pace = _line.Length / course.Gold;
-            // Staggered grid, distinct braking, launch and cornering profiles.
-            _rivals[0] = Grid("Jax", "apex", new Color(.85f, .16f, .055f), -2.85f, 3f, pace * 1.15f, 5.4f, 9.5f);
-            _rivals[1] = Grid("Rio", "roadbreaker", new Color(.02f, .44f, .64f), 2.4f, -2f, pace, 6.8f, 8f);
-            _rivals[2] = Grid("Kit", "suv", new Color(.97f, .62f, .08f), -5.3f, -5f, pace * .82f, 5f, 7.5f);
+            // Trade straight-line speed for launch and corner speed. Long straights
+            // favour Jax, sweeping bends favour Rio and tight chicanes favour Kit.
+            _rivals[0] = Grid("Jax", "apex", new Color(.85f, .16f, .055f), -2.85f, 3f, pace * 1.15f, 5.4f, 8f);
+            _rivals[1] = Grid("Rio", "roadbreaker", new Color(.02f, .44f, .64f), 2.4f, -2f, pace * 1.05f, 6.5f, 10.5f);
+            _rivals[2] = Grid("Kit", "suv", new Color(.97f, .62f, .08f), -5.3f, -5f, pace * 1.005f, 7.7f, 12.4f);
             Position = 2;
             Status = "P2 / 4   •   Street race";
         }
@@ -53,7 +75,7 @@ namespace CarCrash
         private Rival Grid(string name, string id, Color paint, float lane, float start, float cruise, float acceleration, float turnSpeed)
         {
             var spec = Array.Find(_game.Garage.vehicles, item => item.id == id);
-            var car = new CompetitionCar(spec, "Rival " + name, paint);
+            var car = new CompetitionCar(spec, "Rival " + name, paint, _game.vehicle.transform);
             _line.Sample(start, lane, out var position, out var rotation);
             car.Move(position, rotation, 0f, 0f);
             return new Rival { Car = car, Name = name, Lane = lane, Meters = start, Cruise = cruise,

@@ -53,7 +53,7 @@ namespace CarCrash
                     Phase = RunPhase.Briefing;
                     BeginRun();
                     var spec = Garage.vehicles[Mathf.Clamp(Duel.Rival, 0, Garage.vehicles.Length - 1)];
-                    _friend = new CompetitionCar(spec, "Wi-Fi rival", new Color(.11f,.78f,.73f));
+                    _friend = new CompetitionCar(spec, "Wi-Fi rival", new Color(.11f,.78f,.73f), vehicle.transform);
                     _friend.Root.gameObject.SetActive(false);
                 }
                 return;
@@ -74,9 +74,6 @@ namespace CarCrash
             _friend.Root.gameObject.SetActive(true);
             var target = Duel.Position;
             var rotation = Quaternion.Euler(0, Duel.Yaw, 0);
-            var distance = Vector3.Distance(target, car.position);
-            if (distance < 4f)
-                target += rotation * Vector3.right * ((Duel.Host ? -1 : 1) * (4 - distance) * .75f);
             var t = !_positioned || Vector3.Distance(target, _friend.Root.position) > 15 ? 1f :
                 1f - Mathf.Exp(-17 * Time.unscaledDeltaTime);
             _friend.Move(Vector3.Lerp(_friend.Root.position, target, t), Quaternion.Slerp(_friend.Root.rotation, rotation, t),

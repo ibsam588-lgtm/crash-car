@@ -19,7 +19,7 @@ namespace CarCrash
         public DriveMode Mode { get; private set; } = DriveMode.FreeDrive;
         public bool IsTrial => Mode == DriveMode.TimeTrial;
         public bool IsMission => Mode != DriveMode.FreeDrive;
-        public bool IsTimed => IsMission && SelectedCourse.TimeLimit > 0;
+        public bool IsTimed => RunLimit > 0;
         public bool GarageForMission => _garageForMission;
         public ImpactMission Mission { get; private set; }
         public ElysianPlayGames PlayGames { get; private set; }
@@ -51,7 +51,6 @@ namespace CarCrash
         private MaterialPropertyBlock _paintBlock;
         private bool _focused = true;
         private ImpactRunLoopDirector _recovery;
-        private float _reverseHoldSeconds;
         private MotionSteering _motionSteering;
         private const string SteeringKey = "CarCrash.SteeringFeel";
         public bool MotionSteeringAvailable => _motionSteering?.Available == true;
@@ -81,7 +80,9 @@ namespace CarCrash
             scoring.AwardCityPropPoints = !IsMission;
             Phase = _nextMenu;
             _nextMenu = RunPhase.Home;
-            _garageForMission = Phase == RunPhase.Showroom && IsMission;
+            _garageRun = Phase == RunPhase.Showroom ? _nextGarageRun : null;
+            _nextGarageRun = null;
+            _garageForMission = Phase == RunPhase.Showroom && IsMission && !GarageRestart;
             _freeDriveBest = PlayerPrefs.GetInt("CarCrash.BestImpactScore", 0);
             Garage = vehicle.GetComponent<VehicleGarage>();
             if (Garage != null) Garage.Select(SavedUsableRide());
@@ -124,9 +125,14 @@ namespace CarCrash
                 if (Input.GetKeyDown(KeyCode.Escape)) Hud.ClosePremiumVideo();
                 return;
             }
+            if (Hud.GaragePromptVisible)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P)) Hud.CloseGaragePrompt();
+                return;
+            }
             if (HandleDrivingDemoShortcuts()) return;
             _motionSteering.Step(Time.unscaledDeltaTime, vehicle.Steering);
-            Hud.RefreshTiltFeedback();
+            Hud.RefreshSteeringFeedback();
             if (Hud.SettingsVisible)
             {
                 if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P)) Hud.ShowSettings(false);
@@ -175,18 +181,21 @@ namespace CarCrash
                 if (Input.GetKeyDown(KeyCode.C)) CycleCamera();
                 if (Input.GetKeyDown(KeyCode.B) || Input.GetKeyDown(KeyCode.LeftControl)) ActivateBoost();
                 if (Input.GetKeyDown(KeyCode.R)) RecoverVehicle();
-                var left = Hud.LeftHeld || Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
-                var right = Hud.RightHeld || Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
+                var left = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
+                var right = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
                 var gas = Hud.GasHeld || Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow);
-                var brakeReverse = Hud.BrakeHeld || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
-                var explicitReverse = Hud.ReverseHeld || Input.GetKey(KeyCode.Q);
-                var hardBrake = Input.GetKey(KeyCode.Space);
-                _reverseHoldSeconds = brakeReverse && !gas && !hardBrake && vehicle.ForwardSpeedKmh < 2f
-                    ? _reverseHoldSeconds + Time.deltaTime : 0f;
-                var reverse = !gas && ((_reverseHoldSeconds >= 0.35f) || (explicitReverse && vehicle.ForwardSpeedKmh < 1.8f));
-                var brake = hardBrake || ((brakeReverse || explicitReverse) && !reverse) || (gas && vehicle.ForwardSpeedKmh < -2f);
+                var reverse = Hud.ReverseHeld || Input.GetKey(KeyCode.Q);
+                // Brake always holds the stop. Opposing pedals and direction
+                // changes at speed also brake until a single direction is safe.
+                var brake = Hud.BrakeHeld || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ||
+                    Input.GetKey(KeyCode.Space) || (gas && reverse) ||
+                    (reverse && vehicle.ForwardSpeedKmh >= 1.8f) || (gas && vehicle.ForwardSpeedKmh < -2f);
                 var throttle = brake ? 0f : reverse ? -1f : gas ? 1f : 0f;
-                var steering = _motionSteering.Resolve(left, right, Time.unscaledDeltaTime);
+                // A centred finger still owns the wheel. Feed the direction into
+                // Resolve so tilt resumes smoothly only after the last finger lifts.
+                var touch = Hud.TouchSteering;
+                var steering = _motionSteering.Resolve(left || touch <= 0f, right || touch >= 0f, Time.unscaledDeltaTime);
+                if (!left && !right && touch.HasValue) steering = touch.Value;
                 vehicle.SetMobileInput(steering, throttle, brake ? 1f : 0f);
                 if (IsMission) Mission.Step(ElapsedSeconds);
                 StepProgress();
@@ -208,6 +217,7 @@ namespace CarCrash
         public void BeginRun()
         {
             if (IsMission ? Phase != RunPhase.Briefing || !CourseUnlocked : Phase is not (RunPhase.Showroom or RunPhase.Home)) return;
+            RefreshDailyCourse();
             LeaveGarageShowroom();
             RestoreUsableRide();
             _selectedMode = Mode;
@@ -216,7 +226,7 @@ namespace CarCrash
             Phase = RunPhase.Countdown;
             CountdownRemaining = 3f;
             vehicle.SetMobileInput(0f, 0f, 0f);
-            if (IsMission) Mission.Prepare(SelectedCourse, vehicle, Garage);
+            if (IsMission) Mission.Prepare(SelectedCourse, vehicle, Garage, CareerSprint ? Goal.Target : 0);
             BeginProgress();
             CameraRig.SetShowcase(false);
             Hud.RefreshPhase();
@@ -310,7 +320,21 @@ namespace CarCrash
                 Hud.ShowPremiumVideo(Garage.Current.id);
                 return;
             }
-            if (_garageForMission) ShowBriefing();
+            if (_garageRun is { } run)
+            {
+                _garageRun = null;
+                LeaveGarageShowroom();
+                Phase = RunPhase.Home;
+                if (run.career >= 0) StartCareer(run.career);
+                else if (run.daily > 0) StartDailyChallenge(run.daily);
+                else if (run.demo) StartDrivingDemo();
+                else
+                {
+                    if (IsMission) Phase = RunPhase.Briefing;
+                    BeginRun();
+                }
+            }
+            else if (_garageForMission) ShowBriefing();
             else StartFreeDrive();
         }
 
@@ -332,7 +356,8 @@ namespace CarCrash
             {
                 if (_recovery != null && _recovery.RecoverFromCheckpoint(Mission.RecoveryPosition, Mission.RecoveryRotation))
                 {
-                    Mission.SyncPosition();
+                    Mission.RestoreCheckpointRoute();
+                    scoring.RepairForRecovery();
                     if (IsTrial) ElapsedSeconds += 4f;
                     if (IsDuel) _penalty += 4f;
                 }
@@ -340,13 +365,16 @@ namespace CarCrash
             else
             {
                 _recovery?.RecoverVehicle();
-                if (_recovery != null && !_recovery.RecoverySuggested && Navigation.Destination >= 0)
-                    Navigation.NavigateTo(Navigation.Destination);
+                if (_recovery != null && !_recovery.RecoverySuggested)
+                {
+                    scoring.RepairForRecovery();
+                    Navigation.Recalculate();
+                }
             }
             if (Phase == RunPhase.Paused) ResumeRun();
         }
 
-        public bool RecoverySuggested => _recovery != null && _recovery.RecoverySuggested;
+        public bool RecoverySuggested => _recovery != null && _recovery.RecoverySuggested && !vehicle.StuntFlight;
 
         public void ToggleMap()
         {
@@ -364,7 +392,22 @@ namespace CarCrash
         public void ExploreDestination(int index)
         {
             if (!MapVisible || IsMission) return;
-            Navigation.NavigateTo(index);
+            Navigation.NavigateTo(VisitMission ? Goal.Route : index);
+            CloseMap();
+        }
+
+        public void ExploreRamp(int index)
+        {
+            if (!MapVisible || IsMission || VisitMission) return;
+            Navigation.NavigateToRamp(index);
+            CloseMap();
+        }
+
+        public void ResetMapRoute()
+        {
+            if (!MapVisible || IsMission) return;
+            if (VisitMission) Navigation.NavigateTo(Goal.Route);
+            else Navigation.ClearRoute();
             CloseMap();
         }
 
@@ -539,23 +582,28 @@ namespace CarCrash
                 return;
             }
             _retryImmediately = true;
+            if (TrackingDaily && !DailyExpired) _retryDailySlot = _dailySlot;
             _selectedMode = Mode;
             ReloadScene();
         }
         public void ReturnToCareer()
         {
-            _returnCareer = true;
+            _returnCareer = CareerIndex;
             ReturnHome();
         }
         public void ReturnToShowroom()
         {
             _retryImmediately = false;
+            if (Phase == RunPhase.Paused && IsDuel) return;
+            _nextGarageRun = Phase == RunPhase.Paused || TrackingDaily || DrivingDemoActive || InCareer
+                ? (CareerIndex, _dailySlot, DrivingDemoActive) : null;
             _selectedMode = InCareer || IsDuel ? DriveMode.FreeDrive : Mode;
             _nextMenu = RunPhase.Showroom;
             ReloadScene();
         }
         public void ReturnHome()
         {
+            _garageRun = null;
             _retryImmediately = false;
             _selectedMode = DriveMode.FreeDrive;
             if (Phase is RunPhase.Briefing or RunPhase.Showroom)
@@ -581,7 +629,6 @@ namespace CarCrash
         }
         private void ReleaseInput()
         {
-            _reverseHoldSeconds = 0f;
             Hud?.ReleaseControls();
             vehicle?.CenterWheels();
             vehicle?.SetMobileInput(0f, 0f, 0f);
@@ -589,15 +636,11 @@ namespace CarCrash
         private void OnApplicationFocus(bool focused)
         {
             _focused = focused;
-            if (!focused) PauseRun();
+            if (!focused && Phase == RunPhase.Countdown) Hud?.ReleaseControls();
+            else if (!focused) PauseRun();
             else CenterMotionSteering();
         }
-        private void OnApplicationPause(bool paused)
-        {
-            _focused = !paused;
-            if (paused) PauseRun();
-            else CenterMotionSteering();
-        }
+        private void OnApplicationPause(bool paused) => OnApplicationFocus(!paused);
         private void OnDestroy()
         {
             LeaveDuel();

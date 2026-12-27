@@ -15,6 +15,13 @@ namespace CarCrash
         {
             if (player == null) return;
             var position = player.position;
+            if (vehicle != null && vehicle.StuntFlight)
+            {
+                _lastPosition = position;
+                _blockedSeconds = 0f;
+                RecoverySuggested = false;
+                return;
+            }
             var trying=vehicle!=null&&Mathf.Abs(vehicle.CurrentThrottle)>.2f&&vehicle.CurrentBrake<.1f;
             var travel=Vector3.Distance(position,_lastPosition);
             _blockedSeconds=Time.timeScale>0&&trying&&travel<.35f*Time.deltaTime ? _blockedSeconds+Time.deltaTime : Mathf.Max(0,_blockedSeconds-Time.deltaTime*2f);
@@ -28,15 +35,27 @@ namespace CarCrash
         {
             if (vehicle == null || player == null) return;
             CityRoadNetwork.NearestRoadPose(player.position, player.forward, out var position, out var rotation);
-            var roadPosition = position;
-            for (var attempt = 0; attempt < 32; attempt++)
+            // The access road also serves the beach and marina. Give it the same
+            // clearance checks, then fall back to the grid if the apron is blocked.
+            if (Mathf.Abs(position.x - CityRoadNetwork.CoastX) < 3f && Mathf.Abs((rotation * Vector3.forward).z) > .9f)
+            {
+                if (TryAlongRoad(position, rotation, true)) return;
+                CityRoadNetwork.NearestRoadPose(player.position, player.forward, out position, out rotation, false);
+            }
+            if (!TryAlongRoad(position, rotation, false)) RecoverySuggested = true;
+        }
+
+        private bool TryAlongRoad(Vector3 roadPosition, Quaternion rotation, bool coastal)
+        {
+            for (var attempt = 0; attempt < (coastal ? 7 : 32); attempt++)
             {
                 var offset = attempt == 0 ? 0 : ((attempt + 1) / 2) * 6f * (attempt % 2 == 0 ? 1f : -1f);
-                position = roadPosition + rotation * Vector3.forward * offset;
+                var position = roadPosition + rotation * Vector3.forward * offset;
+                if (coastal && (position.z < CityRoadNetwork.CoastStart + 5 || position.z > CityRoadNetwork.CoastEnd - 5)) continue;
                 if (!CityRoadNetwork.InsideWorld(position,12f)) continue;
-                if (TryRecover(position, rotation)) return;
+                if (TryRecover(position, rotation)) return true;
             }
-            RecoverySuggested = true;
+            return false;
         }
 
         public bool RecoverFromCheckpoint(Vector3 position, Quaternion rotation)

@@ -16,6 +16,14 @@ namespace CarCrashEditor
                 checks++;
             }
 
+            foreach (var elapsed in new[] { -.107f, -.06954f, 0f, float.NaN, float.PositiveInfinity })
+            {
+                Require(SteeringResponse.Step(0f,0f,83f,elapsed,SteeringFeel.Normal) == 0f,
+                    "An invalid step during slow motion must leave the wheel centred");
+                Require(SteeringResponse.Step(.25f,-1f,83f,elapsed,SteeringFeel.Sport) == .25f,
+                    "Ignore invalid elapsed time before a reversal");
+            }
+
             foreach (var fps in new[] { 30, 60, 120 })
             foreach (var feel in new[] { SteeringFeel.Soft, SteeringFeel.Normal, SteeringFeel.Sport })
             {
@@ -116,6 +124,34 @@ namespace CarCrashEditor
             Require(Tap(25f, SteeringFeel.Soft) < standard && Tap(25f, SteeringFeel.Sport) > standard,
                 "The selected steering feel should alter touch response");
             Require(SteeringResponse.WheelFraction(1f, 10f) > 1f, "Retain parking and reverse steering travel");
+            foreach (var speed in new[] { 12f, 54f, 90f, 160f, 235f })
+            {
+                var forward = speed / 3.6f;
+                float Yaw(float command, float input, float spin = 0f, bool reverse = false) =>
+                    SteeringResponse.YawAcceleration(command, input, 32f * SteeringResponse.WheelFraction(command, speed),
+                        reverse ? -forward : forward, 2.8f, spin);
+
+                var rightYaw = Yaw(.6f, 1f);
+                Require(rightYaw > .6f && Mathf.Abs(Yaw(-.6f, -1f) + rightYaw) < .0001f,
+                    "Both directions need matching turn assistance across the speed range");
+                Require(Mathf.Abs(Yaw(.6f, 1f, reverse: true) + rightYaw) < .0001f,
+                    "Backing up must invert steering assistance");
+                Require(Yaw(.6f, 0f, .25f) < -1f && Yaw(.6f, -1f, .25f) < -1f && Yaw(0f, 0f) == 0f,
+                    "Release or reversal should settle the old turn without pulling a straight car");
+                Require(Yaw(1f, 1f, 24f / forward + .01f) <= 0f,
+                    "Assistance should stop adding yaw beyond the cornering limit");
+
+                foreach (var hz in new[] { 30, 50, 60, 120 })
+                {
+                    float command = 1f;
+                    var steps = Mathf.CeilToInt(.25f * hz);
+                    for (var i = 0; i < steps; i++)
+                        command = SteeringResponse.Step(command, -1f, speed, 1f / hz, SteeringFeel.Normal);
+                    var singleStep = SteeringResponse.Step(1f, -1f, speed, steps / (float)hz, SteeringFeel.Normal);
+                    Require(command < -.5f && Mathf.Abs(command - singleStep) < .0001f,
+                        "Countersteering should pass half opposite lock in a quarter second at every timestep");
+                }
+            }
             Debug.Log($"STEERING_QA_PASS checks={checks} 30/60/120 Hz and all steering profiles");
         }
     }

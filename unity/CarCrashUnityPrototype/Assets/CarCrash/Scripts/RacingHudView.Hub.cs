@@ -31,10 +31,12 @@ namespace CarCrash
             Destroy(_hub);
         }
 
-        public void OpenCareer()
+        public void OpenCareer() => OpenCareerAt(CoastCareer.Recommended);
+
+        internal void OpenCareerAt(int index)
         {
             _page=Page.Career;
-            _selectedEvent=CoastCareer.Recommended;
+            _selectedEvent=CoastCareer.Available(index) ? index : CoastCareer.Recommended;
             DrawHub();
         }
         private void OpenQuick()
@@ -137,6 +139,8 @@ namespace CarCrash
                 var tile=HubButton(t,"Event "+(index+1),"",x,y,cell,row,()=>{_selectedEvent=index;DrawHub();});
                 var graphic=(RacingHudGraphic)tile.targetGraphic;
                 var selected=index==_selectedEvent;
+                if (!selected && !passed && index==CoastCareer.Recommended)
+                    Solid(tile.transform,"Recommended mission",cell*.3f,4,cell*.4f,3,Energy);
                 graphic.color=selected ? Accent : passed ? SelectedColor : GarageSlate;
                 graphic.borderColor=passed ? Accent : BorderColor;
                 FitLine(Label(tile.transform,$"{index+1:00}",0,1,cell,row-13,21,selected ? Ink : Frost,TextAnchor.MiddleCenter),12);
@@ -162,7 +166,8 @@ namespace CarCrash
             }
             var tip=e.Goal switch
             {
-                CoastGoal.Launch or CoastGoal.Trick => "Ramp ahead  /  Hit it at 35 km/h or more",
+                CoastGoal.Launch => $"Ramp ahead  /  Aim for {e.JumpSpeed} km/h or more",
+                CoastGoal.Trick => "Ramp ahead  /  Hit it at 35 km/h or more",
                 CoastGoal.Escape or CoastGoal.Heat => "Hit props to start a chase. Pull 65 m ahead to escape.",
                 _ => chapter<5 && count<6 ? $"Clear {6-count} more to open chapter {chapter+2}" : "Credits buy cars and upgrades in Garage"
             };
@@ -198,7 +203,7 @@ namespace CarCrash
                 int best=CoastDaily.Progress(day,i);
                 bool done=best>=goal.Target;
                 var button=HubButton(t,"Challenge "+i,"",0,191+i*rh,w,rh-6,()=>{
-                    if (slot==0) StartDaily(); else {CloseHub(); _session.StartFreeDrive();}
+                    if (slot==0) StartDaily(); else _session.StartDailyChallenge(slot);
                 });
                 FitLine(Label(button.transform,(i==0 ? "Finish today's race" : goal.Objective),12,0,w-107,rh-6,16,Frost),11);
                 FitLine(Label(button.transform,done ? "Paid" : $"{best}/{goal.Target}  >",w-96,0,83,rh-6,14,

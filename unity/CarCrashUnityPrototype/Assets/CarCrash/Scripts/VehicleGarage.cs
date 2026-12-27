@@ -15,6 +15,7 @@ namespace CarCrash
         public float steering = 29f, reverseSpeed = 30f;
         public bool allWheelDrive, premium;
         [Range(0f, 1f)] public float impactResistance, trafficPush;
+        public float DamageReduction => Mathf.Clamp01(impactResistance) * .48f;
         internal int defaultPaint;
         internal Vector3 driverHead;
         internal Color stockHeadlight;

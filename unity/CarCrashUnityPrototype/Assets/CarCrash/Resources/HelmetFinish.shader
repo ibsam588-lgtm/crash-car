@@ -90,6 +90,10 @@ Shader "CarCrash/HelmetFinish"
                     col*=.6+.4*smoothstep(0,.08,-edge);
                 }
                 if(hinge<.115)col=dark+pearl*(band(hinge-.081,.009)+band(hinge,.026))*.65;
+                // The parcel shelf and headliner screen the rear of the helmet.
+                // Keep the pearl visor bright in the driver portrait and showroom.
+                float rear = smoothstep(.48,.89,-mul((float3x3)unity_WorldToObject, v).z);
+                col *= lerp(1,.074,rear*smoothstep(2.5,5.5,length(i.view)));
                 return half4(col,1);
             }
             ENDCG

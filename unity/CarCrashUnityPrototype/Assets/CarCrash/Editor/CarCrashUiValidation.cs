@@ -186,6 +186,12 @@ namespace CarCrashEditor
                         Check(GameObject.Find("Speed meter") != null && GameObject.Find("Acceleration meter") != null &&
                             GameObject.Find("Steering meter") != null && GameObject.Find("Armor meter") != null,
                             "The garage presents four visual performance gauges");
+                        GameObject.Find("Paint colors").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        int paintBeforeResize = _session.PaintIndex;
+                        _session.Hud.SendMessage("RebuildLayout");
+                        Check(GameObject.Find("Paint palette") != null && _session.PaintIndex == paintBeforeResize,
+                            "Rotation keeps the garage palette and selected finish");
+                        GameObject.Find("Paint colors").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(GameObject.Find("Select vehicle roadbreaker") != null && GameObject.Find("Select vehicle velocity") == null,
                             "The fleet shelf contains no premium models");
                         GameObject.Find("Garage premium tab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
@@ -328,6 +334,26 @@ namespace CarCrashEditor
                             "A touch still steers after the thumb drifts outside the original button");
                         var leftArrow = (RectTransform)GameObject.Find("Steer left").transform;
                         var rightArrow = (RectTransform)GameObject.Find("Steer right").transform;
+                        var leftCenter = leftArrow.TransformPoint(leftArrow.rect.center);
+                        var rightCenter = rightArrow.TransformPoint(rightArrow.rect.center);
+                        driftingTouch.position = Vector3.Lerp(leftCenter, rightCenter, .25f);
+                        ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
+                        var partialLeft = _session.Hud.TouchSteering;
+                        Check(partialLeft < -.25f && partialLeft > -.75f,
+                            "Sliding inward gives a partial steering command");
+                        Pointer("Steer right", true, 104);
+                        Check(_session.Hud.TouchSteering == 1f && _session.Hud.GasHeld,
+                            "The newest steering finger countersteers immediately while gas stays held");
+                        Pointer("Steer right", false, 104);
+                        Check(_session.Hud.TouchSteering == partialLeft, "Lifting the second finger restores the first turn");
+                        driftingTouch.position = Vector3.Lerp(leftCenter, rightCenter, .5f);
+                        ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
+                        Check(_session.Hud.TouchSteering == 0f && !_session.Hud.LeftHeld && !_session.Hud.RightHeld,
+                            "The centre strip holds neutral without giving control back to tilt");
+                        driftingTouch.position = Vector3.Lerp(leftCenter, rightCenter, .75f);
+                        ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
+                        Check(Mathf.Abs((_session.Hud.TouchSteering ?? 0f) + (partialLeft ?? 0f)) < .001f,
+                            "Right and left have matching partial steering travel");
                         driftingTouch.position = rightArrow.TransformPoint(rightArrow.rect.center);
                         ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
                         Check(!_session.Hud.LeftHeld && _session.Hud.RightHeld && _session.Hud.GasHeld,
@@ -338,7 +364,7 @@ namespace CarCrashEditor
                         driftingTouch.position = rightArrow.TransformPoint(rightArrow.rect.center);
                         ExecuteEvents.Execute(leftArrow.gameObject, driftingTouch, ExecuteEvents.dragHandler);
                         Pointer("Steer left", false, 102);
-                        Check(!_session.Hud.LeftHeld && !_session.Hud.RightHeld && _session.Hud.GasHeld,
+                        Check(!_session.Hud.TouchSteering.HasValue && !_session.Hud.LeftHeld && !_session.Hud.RightHeld && _session.Hud.GasHeld,
                             "Lifting after a slide releases both arrows without releasing gas");
                         Pointer("Steer left", true, 102);
                         _nextAt = EditorApplication.timeSinceStartup + 1.3;
@@ -426,7 +452,13 @@ namespace CarCrashEditor
                         Check(_soundtrack.MusicEnabled && PlayerPrefs.GetInt(ElysianSoundtrack.PreferenceKey) == 1,
                             "The pause menu can turn music back on");
                         GameObject.Find("Close settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-                        _session.ResumeRun();
+                        var scoreBeforeGarage = _session.scoring.Score;
+                        GameObject.Find("Return to garage").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(_session.Phase == CarCrashHudInput.RunPhase.Paused && GameObject.Find("Confirm garage restart") != null,
+                            "The garage warns before abandoning the current attempt");
+                        GameObject.Find("Resume current run").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(_session.Phase == CarCrashHudInput.RunPhase.Driving && _session.scoring.Score == scoreBeforeGarage,
+                            "Cancelling the garage restart preserves the active run and score");
                         Check(Time.timeScale > 0f && Time.timeScale < 1f, "Resume preserves the unfinished slow-motion effect");
                         _stage = 5;
                         break;
@@ -696,6 +728,15 @@ namespace CarCrashEditor
                         Check(rightPointer != null && rightPointer.transform.localScale.x > 0f,
                             "The practice route paints the upcoming right turn onto the road");
                         CaptureFrame("demo-right-turn");
+                        typeof(CarCrashHudInput).GetProperty("ElapsedSeconds").SetValue(_session, 4.5f);
+                        Check(_session.DrivingDemoHint.StartsWith("Hold Gas"), "A parked demo driver keeps the move prompt after four seconds");
+                        var firstTurn = _session.Mission.Guidance[0];
+                        _session.vehicle.RecoverAt(firstTurn, Quaternion.identity);
+                        _session.Mission.Step(_session.ElapsedSeconds);
+                        Check(_session.Mission.Guidance.Count == 1, "Reaching a turn advances the route before the gate");
+                        _session.RecoverVehicle();
+                        Check(_session.Mission.Guidance.Count == 2 && _session.Mission.Guidance[0] == firstTurn,
+                            "Reset restores the missed turn as well as the car");
                         CrossDemoGate();
                         _stage = 33;
                         _nextAt = EditorApplication.timeSinceStartup + .22;
@@ -921,7 +962,8 @@ namespace CarCrashEditor
         {
             var control = GameObject.Find(name);
             if (control == null) throw new Exception("Missing touch control: " + name);
-            var pointer = new PointerEventData(EventSystem.current) { pointerId = id };
+            var rect = (RectTransform)control.transform;
+            var pointer = new PointerEventData(EventSystem.current) { pointerId = id, position = rect.TransformPoint(rect.rect.center) };
             if (down) ExecuteEvents.Execute(control, pointer, ExecuteEvents.pointerDownHandler);
             else ExecuteEvents.Execute(control, pointer, ExecuteEvents.pointerUpHandler);
         }

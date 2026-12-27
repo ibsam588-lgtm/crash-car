@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CarCrash
@@ -16,6 +17,7 @@ namespace CarCrash
         public Transform observer;
 
         public bool IsReleased => _released;
+        public bool IsPatrol { get; private set; }
         public bool IsCruising => !_released && Time.time >= _launchAt;
         public float CurrentCruiseSpeed { get; private set; }
         private float _brakeUntil;
@@ -35,6 +37,9 @@ namespace CarCrash
         private TrafficDeflection _deflection;
         private float _hiddenSince, _checkAt;
         private static readonly Plane[] ViewPlanes = new Plane[6];
+        private static readonly List<Vector3> ReservedSpawns = new(24);
+        private static double _reservationTick;
+        private const float EndMargin = 12f;
         public bool Nudged { get; private set; }
 
         private void Awake()
@@ -62,8 +67,51 @@ namespace CarCrash
                 VehicleCabinOccupant.InstallTraffic(transform, velocity, _body.mass);
         }
 
+        // Pursuit supplies a road path on physics ticks. After contact, the
+        // shared traffic impact code owns momentum, dents and lane clearance.
+        internal void DispatchPatrol(Vector3 position, Quaternion heading)
+        {
+            IsPatrol = true;
+            // Enabling a pooled rigidbody imports its Transform pose. Set both
+            // before the first MovePosition to avoid sweeping through the city.
+            transform.SetPositionAndRotation(position, heading);
+            ResetAt(position);
+            _body.rotation = heading;
+            velocity = Vector3.zero;
+        }
+
+        internal void DrivePatrol(Vector3 position, Quaternion rotation)
+        {
+            if (_released) return;
+            velocity = (position - _body.position) / Time.fixedDeltaTime;
+            CurrentCruiseSpeed = velocity.magnitude;
+            _body.MovePosition(position);
+            _body.MoveRotation(rotation);
+        }
+
+        // A parking tap transfers momentum just like civilian traffic. Give
+        // PhysX time to clear the bumper, then continue from the actual pose.
+        // Never reset or move a patrol while the player is still pushing it.
+        internal bool ResumeNudgedPatrol()
+        {
+            if (!IsPatrol || !Nudged || Time.time - _releasedAt < .85f ||
+                Time.time - _lastPushAt < .24f || _body.linearVelocity.sqrMagnitude > 36f ||
+                Vector3.Dot(transform.up, Vector3.up) < .9f || _body.position.y > .32f)
+                return false;
+            _released = Nudged = false;
+            _deflection = default;
+            _hull.sharedMaterial = _originalMaterial;
+            velocity = _body.linearVelocity;
+            CurrentCruiseSpeed = velocity.magnitude;
+            _body.linearVelocity = _body.angularVelocity = Vector3.zero;
+            _body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            _body.isKinematic = true;
+            return true;
+        }
+
         private void FixedUpdate()
         {
+            if (IsPatrol) return;
             if (_released)
             {
                 ClearWreck();
@@ -83,6 +131,12 @@ namespace CarCrash
             var halfLength = box != null ? box.size.z * 0.5f : 2.4f;
             var halfWidth = box != null ? box.size.x * 0.4f : 0.85f;
             targetSpeed = CityTrafficSignals.LimitAvenueSpeed(_body.position, heading, halfLength, CurrentCruiseSpeed, targetSpeed);
+            if (observer != null)
+            {
+                // A visible car at the end of the map waits for a clear return lane.
+                var room = heading.z > 0f ? CityRoadNetwork.MaxZ - _body.position.z : _body.position.z - CityRoadNetwork.MinZ;
+                targetSpeed = Mathf.Min(targetSpeed, Mathf.Max(0f, room - EndMargin) * 1.4f);
+            }
             var lookDistance = Mathf.Max(5f, targetSpeed * 1.4f);
             var origin = _body.position + Vector3.up * 0.7f + heading * (halfLength + 0.15f);
             foreach (var hit in Physics.BoxCastAll(origin, new Vector3(halfWidth, 0.4f, 0.1f), heading,
@@ -99,31 +153,72 @@ namespace CarCrash
             var next = _body.position + heading * (CurrentCruiseSpeed * Time.fixedDeltaTime);
             next.x = _startPosition.x + Mathf.Sin(Time.time * swaySpeed + _phase) * laneJitter;
 
-            var behind = observer != null ? Mathf.Max(CityRoadNetwork.MinZ+20, observer.position.z - 85f) : resetBehindZ;
-            var ahead = observer != null ? Mathf.Min(CityRoadNetwork.MaxZ-20, observer.position.z + 150f) : resetAheadZ;
-            if (next.z < behind)
+            // Put the longer approach in front of the driver, whichever way they face.
+            var behind = resetBehindZ;
+            var ahead = resetAheadZ;
+            if (observer != null)
             {
-                next.z = ahead - Random.Range(0f, 16f);
-                RecycleAt(next);
-                return;
+                var south = observer.forward.z < 0f;
+                behind = Mathf.Max(CityRoadNetwork.MinZ + 20f, observer.position.z - (south ? 168f : 85f));
+                ahead = Mathf.Min(CityRoadNetwork.MaxZ - 20f, observer.position.z + (south ? 85f : 168f));
             }
-            else if (next.z > ahead)
-            {
-                next.z = behind + Random.Range(0f, 12f);
-                RecycleAt(next);
-                return;
-            }
+            if ((next.z < behind || next.z > ahead) && TryRecycle(behind, ahead, next.z < behind)) return;
 
             _body.MovePosition(next);
         }
 
-        private void RecycleAt(Vector3 position)
+        private bool TryRecycle(float behind, float ahead, bool fromSouth)
         {
-            _brakeUntil = 0;
-            // MovePosition performs a continuous sweep. A long pool relocation
-            // must teleport off camera instead, or it creates phantom road impacts.
-            _body.position = position;
-            CurrentCruiseSpeed = 0f;
+            if (Time.time < _checkAt) return false;
+            _checkAt = Time.time + .3f;
+            var camera = observer != null ? Camera.main : null;
+            if (camera != null) GeometryUtility.CalculateFrustumPlanes(camera, ViewPlanes);
+            if (!OutsidePlay(_body.position, camera)) return false;
+
+            var position = _startPosition;
+            var inset = 4f + _phase;
+            for (var i = 0; i < 6; i++, inset += 10f)
+            {
+                if (inset >= ahead - behind) break;
+                position.z = fromSouth ? ahead - inset : behind + inset;
+                if (!OutsidePlay(position, camera) || !TryReserveLane(position)) continue;
+                // MovePosition sweeps the intervening road and creates phantom impacts.
+                _body.position = position;
+                _brakeUntil = 0f;
+                CurrentCruiseSpeed = 0f;
+                return true;
+            }
+            // Keep driving or braking normally when there is no safe entry.
+            return false;
+        }
+
+        private bool OutsidePlay(Vector3 position, Camera camera)
+        {
+            if (observer == null) return true;
+            var delta = position - observer.position;
+            delta.y = 0f;
+            // Even behind the camera a nearby car could drop onto a reversing driver.
+            if (delta.sqrMagnitude < 36f * 36f) return false;
+            return camera == null || delta.sqrMagnitude >= 145f * 145f ||
+                !GeometryUtility.TestPlanesAABB(ViewPlanes, new Bounds(position + Vector3.up, new Vector3(3f, 4f, 9f)));
+        }
+
+        private bool TryReserveLane(Vector3 position)
+        {
+            if (!CityRoadNetwork.InsideWorld(position, 20f)) return false;
+            // Rigidbody teleports can share a physics step before the broad phase
+            // sees them. Reserve the full vehicle length plus a braking gap now.
+            if (_reservationTick != Time.fixedTimeAsDouble)
+            {
+                _reservationTick = Time.fixedTimeAsDouble;
+                ReservedSpawns.Clear();
+            }
+            foreach (var slot in ReservedSpawns)
+                if (Mathf.Abs(position.x - slot.x) < 2.8f && Mathf.Abs(position.z - slot.z) < 8f) return false;
+            if (Physics.CheckBox(position + Vector3.up * .95f, new Vector3(1.35f, .78f, 5.2f),
+                _startRotation, ~0, QueryTriggerInteraction.Ignore)) return false;
+            ReservedSpawns.Add(position);
+            return true;
         }
 
         public bool ReleaseFromImpact(
@@ -186,8 +281,13 @@ namespace CarCrash
             _deflection.Begin(_body, striker, normal, velocity.normalized * CurrentCruiseSpeed, closingSpeed, true);
         }
 
-        internal void PushAside(Rigidbody driver, ArcadeVehicleController controls) =>
+        private float _lastPushAt;
+        internal void PushAside(Rigidbody driver, ArcadeVehicleController controls)
+        {
+            if (Nudged && Mathf.Abs(controls.CurrentThrottle) > .2f && controls.CurrentBrake < .1f)
+                _lastPushAt = Time.time;
             _deflection.Push(_body, driver, controls);
+        }
 
         private void ClearWreck()
         {
@@ -213,9 +313,8 @@ namespace CarCrash
                 var row = i / 2;
                 position.z = observer.position.z + (i % 2 == 0 ? 140f - row * 10f : -78f + row * 7f);
                 var center = position + Vector3.up * .85f;
-                if (!CityRoadNetwork.InsideWorld(position, 20f) ||
-                    GeometryUtility.TestPlanesAABB(ViewPlanes, new Bounds(center, new Vector3(3, 4, 9))) ||
-                    Physics.CheckBox(center, new Vector3(1.25f,.46f,4.5f), _startRotation, ~0, QueryTriggerInteraction.Ignore))
+                if (GeometryUtility.TestPlanesAABB(ViewPlanes, new Bounds(center, new Vector3(3, 4, 9))) ||
+                    !TryReserveLane(position))
                     continue;
                 ResetAt(position);
                 return;

@@ -183,7 +183,7 @@ namespace CarCrash
             StuntPoints += points;
             // The score receipt already shows the points. Include distance there
             // and release the centre banner for the next navigation instruction.
-            _game.scoring.RegisterStunt(points, $"{label}  {metres:0} m");
+            _game.scoring.RegisterStunt(points, $"{label}  {Mathf.FloorToInt(metres)} m");
             ResetJump();
             _hintUntil = Time.time + 2;
         }

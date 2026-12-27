@@ -17,6 +17,16 @@ namespace CarCrash
         public int Hits { get; private set; }
         public float Damage { get; private set; }
         public int DamageRevision { get; private set; }
+        public float PowerLoss => Mathf.SmoothStep(0f, .58f, Mathf.InverseLerp(65f, 100f, Damage));
+        public bool PowerLimited => Damage > 65f;
+        internal void RepairForRecovery()
+        {
+            if (!PowerLimited) return;
+            // Roadside repair restores power, leaving some wear until the next run.
+            Damage = 30f;
+            LastDamageKmh = 0f;
+            DamageRevision++;
+        }
         public float LastDamageKmh { get; private set; }
         public Vector3 LastDamagePoint { get; private set; }
         public int LastImpactScore { get; private set; }
@@ -75,7 +85,8 @@ namespace CarCrash
             if (LastChainDepth == 0) RegisterDamage(point, impactKmh, impactKmh * .08f);
             LastImpactKmh = impactKmh;
             LastImpactScore = Mathf.RoundToInt(impactKmh * scorePerKmh * LastMultiplier + LastChainDepth * 520f);
-            LastImpactLabel = LastChainDepth > 0 ? $"Chain reaction  x{LastChainDepth + 1}" : "Traffic impact";
+            LastImpactLabel = LastChainDepth > 0 ? $"Chain reaction  x{LastChainDepth + 1}" :
+                target.IsPatrol ? "Patrol disabled" : "Traffic impact";
             BankHit(LastImpactScore);
             GetComponent<VehicleImpactEffects>()?.EmitImpact(point, -relativeVelocity.normalized, relativeVelocity,
                 impactKmh, VehicleImpactSurface.Metal);
@@ -139,8 +150,8 @@ namespace CarCrash
 
         private void RegisterDamage(Vector3 point, float speedKmh, float amount)
         {
-            var resistance = GetComponent<VehicleGarage>()?.Current?.impactResistance ?? 0f;
-            Damage = Mathf.Min(100f, Damage + amount * (1f - Mathf.Clamp01(resistance) * .48f));
+            var protection = GetComponent<VehicleGarage>()?.Current?.DamageReduction ?? 0f;
+            Damage = Mathf.Min(100f, Damage + amount * (1f - protection));
             LastDamageKmh = speedKmh;
             LastDamagePoint = point;
             DamageRevision++;

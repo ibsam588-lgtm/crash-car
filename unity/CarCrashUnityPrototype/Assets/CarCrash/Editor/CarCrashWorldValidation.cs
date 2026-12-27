@@ -23,6 +23,8 @@ namespace CarCrashEditor
         private static float _pausedTime;
         private static GameObject _fixture;
         private static MovingTrafficObstacle _nudgeTraffic;
+        private static int _hitsBeforeNudge, _scoreBeforeNudge;
+        private static Transform _rampRoot;
         private static readonly List<string> Checks=new(),Failures=new();
         [Serializable] private class Report { public bool passed;public int avenues,crossStreets,places;public float areaSquareMetres;public string[] checks,failures; }
         static CarCrashWorldValidation(){if(SessionState.GetBool(Key,false))Attach();}
@@ -67,9 +69,21 @@ namespace CarCrashEditor
                             Check(!_session.MapVisible&&_session.Phase==CarCrashHudInput.RunPhase.Driving&&_session.Navigation.Destination==i&&_session.Navigation.Route.Count>0,
                                 "Selecting the destination creates a real road route and resumes: "+CityRoadNetwork.Places[i].name);
                         }
+                        CheckRampButtons();
                         _session.Navigation.ClearRoute();_index=0;_stage=3;break;
                     case 3:
-                        if(_index==CityRoadNetwork.Places.Length){_index=0;_stage=10;break;}
+                        if (_index == CityRoadNetwork.Places.Length)
+                        {
+                            _session.ToggleMap();
+                            Check(_session.Navigation.VisitedCount > 0, "At least one destination has been explored");
+                            for (int i = 0; i < CityRoadNetwork.Places.Length; ++i)
+                            {
+                                bool seen = (_session.Navigation.VisitedMask & (1 << i)) != 0;
+                                Check((GameObject.Find("Visited " + i) != null) == seen, "Visited badge reflects " + CityRoadNetwork.Places[i].name);
+                            }
+                            _session.CloseMap();
+                            _index=0;_stage=10;break;
+                        }
                         _start=CityRoadNetwork.Places[_index].entrance+Vector3.forward*5;
                         _session.vehicle.RecoverAt(_start,Quaternion.identity);_next=EditorApplication.timeSinceStartup+.6;_stage=4;break;
                     case 4:
@@ -97,7 +111,8 @@ namespace CarCrashEditor
                         var signedTravel=(_session.vehicle.transform.position.z-_start.z)*(_index==0 ? 1 : -1);
                         Check(_nudgeTraffic.IsReleased&&signedTravel>2.5f,"Gentle "+(_index==0 ? "forward" : "reverse")+" pressure makes stopped traffic movable instead of trapping the player; travel="+signedTravel.ToString("F2")+
                             " released="+_nudgeTraffic.IsReleased+" traffic="+_fixture.transform.position+" throttle="+_session.vehicle.CurrentThrottle+" brake="+_session.vehicle.CurrentBrake);
-                        Check(_session.scoring.Hits==0,"A gentle traffic nudge does not award a fake crash score");
+                        Check(_session.scoring.Hits == _hitsBeforeNudge && _session.scoring.Score == _scoreBeforeNudge,
+                            "A gentle traffic nudge does not add hits or points to the existing drive");
                         _session.Hud.ReleaseControls();Object.Destroy(_fixture);_index++;_next=EditorApplication.timeSinceStartup+.1;
                         if(_index<2)_stage=20;else{_index=0;_stage=30;}break;
                     case 30:
@@ -128,8 +143,26 @@ namespace CarCrashEditor
             }
             catch(Exception error){Failures.Add(error.ToString());Complete();}
         }
+        private static void CheckRampButtons()
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                _session.ToggleMap();
+                GameObject.Find("Map ramps").GetComponent<Button>().onClick.Invoke();
+                var button = GameObject.Find("Explore ramp " + i)?.GetComponent<Button>();
+                Check(button != null && button.interactable && GameObject.Find("Explore destination 0") == null,
+                    "Stunt map shows ramp " + i + " without overlapping place cards");
+                button.onClick.Invoke();
+                var nav = _session.Navigation;
+                Check(!_session.MapVisible && _session.Phase == CarCrashHudInput.RunPhase.Driving &&
+                    nav.Destination == -1 && nav.RampDestination == i && nav.Route.Count > 0,
+                    "Selecting ramp " + i + " resumes driving with a dedicated route");
+            }
+        }
+
         private static void CheckWorld()
         {
+            _rampRoot = GameObject.Find("Free Drive / jump ramps")?.transform;
             Check(CityRoadNetwork.AvenueX.Length==7&&CityRoadNetwork.CrossStreetZ.Length==13,"Seven avenues and thirteen cross streets form a connected world");
             Check((CityRoadNetwork.MaxX-CityRoadNetwork.MinX)*(CityRoadNetwork.MaxZ-CityRoadNetwork.MinZ)>650000,"The explorable district exceeds 650,000 square metres");
             CheckTrafficSignals();
@@ -138,7 +171,7 @@ namespace CarCrashEditor
                 var clear=true;string obstacle="";
                 for(var z=CityRoadNetwork.MinZ+15;z<CityRoadNetwork.MaxZ-15;z+=8)
                     if(!Clear(new Vector3(x,.9f,z),new Vector3(.95f,.35f,1.5f),out obstacle)){clear=false;break;}
-                Check(clear,"The full avenue driving corridor is unobstructed at x="+x+" "+obstacle);
+                Check(clear,"The avenue is free of unintended obstructions at x="+x+" "+obstacle);
             }
             foreach(var z in CityRoadNetwork.CrossStreetZ)
             {
@@ -160,6 +193,52 @@ namespace CarCrashEditor
                 Check(Physics.Raycast(place.position+Vector3.up*20,Vector3.down,out var floor,30)&&floor.point.y<.5f&&
                     Clear(place.position+Vector3.up*.75f,new Vector3(1,.3f,1.5f),out _),"The destination has accessible ground and arrival space: "+place.name);
             }
+            CheckNavigation();
+        }
+
+        private static void CheckNavigation()
+        {
+            var car = _session.vehicle;
+            var nav = _session.Navigation;
+            var start = car.transform.position;
+            var heading = car.transform.rotation;
+            nav.NavigateTo(1);
+            car.RecoverAt(new Vector3(296,.2f,480), Quaternion.identity);
+            nav.RefreshRoute();
+            Check(nav.Route.Count == 1 && nav.Hint.Contains("STRAIGHT / 68 M") && nav.TurnPath.Count == 2,
+                "A missed inland turn replans both the map and the 3D sign to the marina 68 m ahead");
+            car.RecoverAt(new Vector3(296,.2f,-260), Quaternion.identity);
+            nav.NavigateTo(2);
+            Check(nav.Hint.Contains("STRAIGHT / 25 M"), "Vista Beach skips the entrance behind the driver");
+            car.RecoverAt(new Vector3(296,.2f,-257), Quaternion.identity);
+            nav.RefreshRoute();
+            Check(CityRoadNetwork.Arrived(car.transform.position, 2) && nav.Destination == -1 && nav.Route.Count == 0,
+                "Arrival clears the route at the same radius used for career visits");
+            for (int i = 1; i <= 2; i++)
+            {
+                var pin = CityRoadNetwork.Places[i].position;
+                car.RecoverAt(pin, Quaternion.identity);
+                _session.RecoverVehicle();
+                var offset = Vector3.Distance(pin, car.transform.position);
+                Check(!_session.RecoverySuggested && offset > .5f && offset < 3f,
+                    "Unstuck stays on the access road at " + CityRoadNetwork.Places[i].name);
+            }
+            nav.PositionForMarketMorning(car);
+            nav.NavigateTo(0);
+            Check(nav.Hint.Contains("LEFT IN") && RoadTurnPointers.TryUpcomingTurn(nav.TurnPath, car.transform.position,
+                    car.transform.forward, out var corner, out _, out var right) && !right &&
+                Vector3.Distance(corner, car.transform.position) > 75f && !CityRoadNetwork.Arrived(corner, 0),
+                "Market morning teaches a left turn before reaching Old Town");
+            car.RecoverAt(start, heading);
+            for (int i = 0; i < 3; i++)
+            {
+                nav.NavigateToRamp(i);
+                var path = nav.TurnPath;
+                Check(nav.Destination < 0 && nav.RampDestination == i && path.Count >= 2 &&
+                    path[^1].x == path[^2].x && (path[^1].z - path[^2].z) * (i == 2 ? -1 : 1) > 15,
+                    "Ramp " + (i + 1) + " approach follows the launch direction with a run-up");
+            }
+            nav.ClearRoute();
         }
 
         private static void CheckTrafficSignals()
@@ -192,11 +271,17 @@ namespace CarCrashEditor
         private static bool Clear(Vector3 position,Vector3 half,out string obstacle)
         {
             foreach(var hit in Physics.OverlapBox(position,half,Quaternion.identity,~0,QueryTriggerInteraction.Ignore))
+            {
+                // The launch and its backstop are traversed in CoastDrivingValidation.
+                if (_rampRoot != null && hit.transform.IsChildOf(_rampRoot)) continue;
                 if(hit.attachedRigidbody!=_session.vehicle.GetComponent<Rigidbody>()&&hit.bounds.max.y>.45f){obstacle=hit.name+" at "+hit.bounds.center;return false;}
+            }
             obstacle="";return true;
         }
         private static void SetupNudge(bool forward)
         {
+            _hitsBeforeNudge = _session.scoring.Hits;
+            _scoreBeforeNudge = _session.scoring.Score;
             _session.Garage.Select(0);_start=new Vector3(2.3f,.2f,-20);_session.vehicle.RecoverAt(_start,Quaternion.identity);
             _fixture=new GameObject("QA stopped traffic");_fixture.transform.position=_start+Vector3.forward*(forward ? 5.5f : -5.5f);
             var shape=_fixture.AddComponent<BoxCollider>();shape.center=new Vector3(0,.65f,0);shape.size=new Vector3(2.2f,1.3f,4.65f);

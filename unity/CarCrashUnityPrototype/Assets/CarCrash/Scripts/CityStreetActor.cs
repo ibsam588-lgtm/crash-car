@@ -20,9 +20,31 @@ namespace CarCrash
         private int _waypoint = -1;
         private float _next, _fleeSpeed;
         private bool IsPerformer => performanceProps != null && performanceProps.Length > 0;
+        // Performers and shop occupants deliberately have no physics hull.
+        // Let walkers leave space for them without adding invisible car barriers.
+        private static readonly System.Collections.Generic.List<CityStreetActor> Sidewalk = new();
+
+        private void OnDestroy() => Sidewalk.Remove(this);
+
+        internal static bool TryFindOnWalk(Vector3 origin, float heading, out Vector3 person)
+        {
+            person = default;
+            var nearest = 4.2f;
+            foreach (var actor in Sidewalk)
+            {
+                if (!actor.isActiveAndEnabled) continue;
+                var other = actor.transform.position;
+                var ahead = (other.z - origin.z) * heading;
+                if (ahead <= 0 || ahead >= nearest || Mathf.Abs(other.x - origin.x) > .95f) continue;
+                nearest = ahead;
+                person = other;
+            }
+            return nearest < 4.2f;
+        }
 
         private void Start()
         {
+            if (IsPerformer) Sidewalk.Add(this);
             _car=player!=null ? player.GetComponent<Rigidbody>() : null;
             var animation = GetComponentInChildren<Animation>();
             if (animation != null && poseClip != null)
@@ -47,6 +69,7 @@ namespace CarCrash
                     var door=shop.transform.TransformPoint(shop.egressLocalPosition);
                     var passage=new Vector3(transform.position.x,transform.position.y,door.z);
                     _escapeRoute=new[] {passage,door,escapePoint};
+                    Sidewalk.Add(this);
                     _waypoint = 0;
                 }
                 else if(IsPerformer&&CityPedestrian.VehicleApproaching(_car,transform.position))
@@ -76,7 +99,10 @@ namespace CarCrash
             var pace = PedestrianGait.FacingSpeed(ref heading, direction, 4.1f, 440f, step);
             _fleeSpeed = Mathf.MoveTowards(_fleeSpeed, pace, 12f * step);
             var travel = Mathf.Min(_fleeSpeed, pace) * step;
-            var next = Vector3.MoveTowards(position, position + direction, travel);
+            // Keep the stride facing along the path as the actor rounds the
+            // exit. A small inward correction still lines up the narrow door.
+            var forward = Vector3.Slerp(heading * Vector3.forward, direction.normalized, .24f);
+            var next = position + forward * Mathf.Min(direction.magnitude, travel);
             transform.SetPositionAndRotation(next, heading);
             _gait?.SetSpeed(Vector3.Distance(position, next) / step);
         }

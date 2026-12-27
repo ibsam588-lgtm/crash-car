@@ -16,7 +16,9 @@ namespace CarCrash
             var best = _session.TrialBest;
             SetText(_courseName, course.Name);
             SetText(_courseIndex, daily ? "Daily" : $"{_session.TrialIndex + 1} / {TimeTrialCareer.Levels.Length}");
-            SetText(_courseBrief, daily ? "One time trial each day. Today's best is saved separately." : "Race three rivals through every gate. Fastest finish wins.");
+            SetText(_courseBrief, daily ? "Set today's best time. Clear every gate to finish." : "Race three non-contact rivals. Clear every gate and finish first.");
+            var limit = Mathf.CeilToInt(course.TimeLimit);
+            SetText(_courseInstruction, $"Finish by {limit / 60}:{limit % 60:00}    /    Recovery adds 4s");
             SetText(_courseMedals, $"Gold {course.Gold}s  /  Silver {course.Silver}s  /  Bronze {course.Bronze}s");
             SetText(_dailyTrialButton.GetComponentInChildren<Text>(), daily ? "Levels" : "Daily trial");
             var car = _session.Garage?.Current;
@@ -64,7 +66,7 @@ namespace CarCrash
             var medal = mission.Completed ? TimeTrialCareer.Medal(course, _session.ElapsedSeconds) : "";
             SetText(_trialResultMedal, mission.Completed ? medal + (_session.NewBest ? "  /  New personal best" : "  /  Race complete") :
                 mission.TimedOut ? "Race timed out" : "Race ended");
-            SetText(_trialResultTime, TimeTrialCareer.Format(_session.ElapsedSeconds));
+            SetText(_trialResultTime, TimeTrialCareer.Format(mission.TimedOut ? course.TimeLimit : _session.ElapsedSeconds));
             SetText(_trialResultBest, _session.TrialBest > 0f ? "Best " + TimeTrialCareer.Format(_session.TrialBest) : "Finish to set a time");
             SetText(_trialResultCheckpoints, $"{mission.PassedCheckpoints}/{mission.CheckpointCount} checkpoints cleared");
             if (_session.IsDuel)

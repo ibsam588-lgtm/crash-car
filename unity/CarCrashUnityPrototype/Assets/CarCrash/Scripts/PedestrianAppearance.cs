@@ -34,11 +34,17 @@ namespace CarCrash
         private static Material _tailoring;
         private static readonly int Tint = Shader.PropertyToID("_Color");
         private static readonly int Gloss = Shader.PropertyToID("_Glossiness");
-        private readonly Transform _root, _head, _neck;
+        private readonly Transform _root, _head, _neck, _spine, _accessory;
+        private Quaternion _spinePose;
+        private bool _leaning;
+        internal Transform LeftFoot { get; }
+        internal Transform RightFoot { get; }
         private readonly LimbPose _left, _right;
         private readonly float _height;
         private readonly CityPedestrian _dogWalker;
-        private float _gaze, _pitch, _leftGrip, _running;
+        private readonly bool _carrying;
+        private float _gaze, _pitch, _leftGrip, _running, _swing, _weight;
+        private readonly float _ankleHeight;
         public float Speed { private get; set; }
         private readonly float _phase;
         public float Phase => _phase;
@@ -54,9 +60,10 @@ namespace CarCrash
             var seed = Mathf.RoundToInt(p.x * 41f) ^ (Mathf.RoundToInt(p.z * 89f) * 397);
             var random = new System.Random(seed);
             _phase = (float)random.NextDouble();
-            _height = Stride = .955f + .09f * (float)random.NextDouble();
+            _height = .955f + .09f * (float)random.NextDouble();
             Pace = .95f + .10f * (float)random.NextDouble();
             var width = .95f + .10f * (float)random.NextDouble();
+            Stride = width; // The model's forward scale determines stride length.
             var model = animation.transform;
 
             var top = Tops[random.Next(Tops.Length)];
@@ -81,8 +88,11 @@ namespace CarCrash
             var block = new MaterialPropertyBlock();
             foreach (var renderer in model.GetComponentsInChildren<Renderer>())
             {
-                if (!allowProps && (renderer.name == "Phone" || renderer.name == "Briefcase"))
-                    renderer.forceRenderingOff = true;
+                if (renderer.name == "Phone" || renderer.name == "Briefcase")
+                {
+                    renderer.forceRenderingOff = !allowProps;
+                    _carrying |= allowProps;
+                }
                 var slots = renderer.sharedMaterials;
                 for (int i = 0; i < slots.Length; i++)
                 {
@@ -148,14 +158,18 @@ namespace CarCrash
                 var name = bone.name;
                 if (name == "head") _head = bone;
                 else if (name == "neck_01") _neck = bone;
+                else if (name == "spine_01") _spine = bone;
+                else if (name == "held_accessory") _accessory = bone;
+                else if (name == "foot_l") LeftFoot = bone;
+                else if (name == "foot_r") RightFoot = bone;
                 else if (name.Contains("anatomical body.rig") && name.IndexOf(' ') > 0)
                     Character = name[..name.IndexOf(' ')].ToLowerInvariant();
             }
-            if (!allowProps)
-            {
-                _left = new LimbPose(bones,"_l");
-                _right = new LimbPose(bones,"_r");
-            }
+            _left = new LimbPose(bones,"_l");
+            _right = new LimbPose(bones,"_r");
+            // The three sets of shoes place the ankle pivot at different
+            // heights above the pavement at mid-stance.
+            _ankleHeight = _height * (Character switch { "maya" => .063f, "sam" => .072f, _ => .081f });
             if (shop == null && (performer || random.Next(3) == 0))
                 PedestrianEyewear.Fit(root,_head,Character,Lenses[random.Next(Lenses.Length)]);
             // Fit head accessories in the original bind pose. The skinning
@@ -163,7 +177,10 @@ namespace CarCrash
             if (model != root)
             {
                 model.localScale = Vector3.Scale(model.localScale, new Vector3(width, _height, width));
-                model.localPosition *= _height;
+                // The imported bounds include empty space beneath the shoes.
+                // These offsets come from the skinned sole at foot strike.
+                var sole = Character switch { "maya" => .081f, "sam" => .099f, "harper" => .097f, _ => 0f };
+                model.localPosition = (model.localPosition - Vector3.up * sole) * _height;
             }
         }
 
@@ -194,6 +211,11 @@ namespace CarCrash
 
         public void Restore()
         {
+            if (_leaning)
+            {
+                _spine.localRotation = _spinePose;
+                _leaning = false;
+            }
             _left?.Restore();
             _right?.Restore();
             if (!_posed) return;
@@ -211,6 +233,7 @@ namespace CarCrash
             if (delta.sqrMagnitude > 25f * 25f && _dogWalker == null)
             {
                 _gaze = _pitch = 0f;
+                _swing = _weight = 0f;
                 return;
             }
             var dogSide = 0f;
@@ -223,8 +246,28 @@ namespace CarCrash
             }
             _running = Mathf.MoveTowards(_running, Mathf.InverseLerp(1.7f,2.09f,Speed), 6f * Time.deltaTime);
             var moving = Mathf.InverseLerp(.25f,1.05f,Speed);
-            _left?.Swing(_root,-1f,_height,moving,_running,_leftGrip);
-            _right?.Swing(_root,1f,_height,moving,_running,_dogWalker != null ? 1f - _leftGrip : 0f);
+            if (LeftFoot != null && RightFoot != null && moving > 0f)
+            {
+                // Use separation, not each ankle's distance from the root.
+                // The capture moves the hips forward and back in each stride.
+                // Both hands must never follow that drift in the same direction.
+                var feet = _root.InverseTransformDirection(LeftFoot.position - RightFoot.position);
+                float ease = 1f - Mathf.Exp(-Mathf.Lerp(16f, 25f, _running) * Time.deltaTime);
+                _swing = Mathf.Lerp(_swing, Mathf.Clamp(feet.z * 1.44f / Stride, -1, 1), ease);
+                _weight = Mathf.Lerp(_weight, Mathf.Clamp(feet.y * 8f / _height, -1, 1), ease);
+            }
+            else _swing = _weight = 0f;
+            if (_spine != null && moving > 0f)
+            {
+                _spinePose = _spine.localRotation;
+                _leaning = true;
+                var pose = new Vector3(1.6f + 4.8f * _running, -_swing * (5.4f + 1.3f * _running),
+                    -_weight * (2.35f - .9f * _running));
+                _spine.rotation = _root.rotation * Quaternion.Euler(pose * moving) *
+                    Quaternion.Inverse(_root.rotation) * _spine.rotation;
+            }
+            _left.Swing(this,-1f,moving,_leftGrip);
+            _right.Swing(this,1f,moving,_dogWalker != null ? 1f - _leftGrip : 0f);
             var local = _root.InverseTransformDirection(delta);
             var angle = Mathf.Atan2(local.x,local.z) * Mathf.Rad2Deg;
             var watching = Mathf.Abs(angle) < 116f && (alerted ||
@@ -257,6 +300,8 @@ namespace CarCrash
             private readonly Quaternion[] _rest = new Quaternion[8];
             private Quaternion _shoulderPose, _elbowPose, _wristPose;
             private Quaternion _hipPose, _kneePose, _anklePose;
+            private Vector3 _anklePosition, _contact;
+            private bool _planted;
             private bool _posing, _legPosed;
             public LimbPose(Transform[] bones, string side)
             {
@@ -295,6 +340,7 @@ namespace CarCrash
                 {
                     _thigh.localRotation = _hipPose;
                     _knee.localRotation = _kneePose;
+                    _foot.localPosition = _anklePosition;
                     _foot.localRotation = _anklePose;
                     _legPosed = false;
                 }
@@ -307,45 +353,88 @@ namespace CarCrash
                 _posing = false;
             }
 
-            public void Swing(Transform root, float side, float height, float moving, float run, float grip)
+            public void Swing(PedestrianAppearance person, float side, float moving, float grip)
             {
+                if (moving < .5f) _planted = false;
                 if (_hand == null || _upper == null || _lower == null || _thigh == null ||
                     _knee == null || moving + grip < .01f) return;
-                // Counter-swing from the sampled thigh, retaining the motion clip's
-                // timing through turns, acceleration and jog/run cross-fades.
-                float pump = Mathf.Clamp(Vector3.Dot(_thigh.position - _knee.position,root.forward)
-                    / (.22f * height) + .28f,-1f,1f);
-                if (run > .01f && _foot != null)
+                var root = person._root;
+                float height = person._height, run = person._running;
+                float step = Vector3.Dot((_foot != null ? _foot : _knee).position - root.position, root.forward) / height;
+                float pump = person._swing * side;
+                if (moving > .01f && _foot != null)
                 {
-                    // The retargeted jog sometimes throws the ankle far outside
-                    // the hip. Keep its height, forward travel and shoe pitch.
+                    // The source clips keep the feet on two parallel tracks up
+                    // to 38 cm apart. Bring the support leg under the hips and
+                    // let the swinging foot clear the planted one on its way by.
                     var outward = root.right * side;
-                    // Jogging places each foot just inside the line of its hip.
-                    var flare = Vector3.Dot(_foot.position - _thigh.position,outward) + .018f * height;
-                    if (flare > 0f)
+                    var lift = Mathf.InverseLerp(.09f, .18f, (_foot.position.y - root.position.y) / height);
+                    var lane = Mathf.Lerp(.078f, .053f, run) + .023f * lift;
+                    var flare = Vector3.Dot(_foot.position - root.position,outward) - lane * height;
+                    // Stabilise the shoe in world space only while the sole is
+                    // flat. Release before toe-off and never pull a leg through
+                    // a turn, a teleport or a skipped animation frame.
+                    float clearance = _foot.position.y - root.position.y - person._ankleHeight;
+                    float contact = Mathf.InverseLerp(.044f, .009f, clearance)
+                        * Mathf.InverseLerp(.36f, .17f, Mathf.Abs(step)) * moving;
+                    if (contact < .05f) _planted = false;
+                    if (flare > 0f || contact > .05f)
                     {
                         _hipPose = _thigh.localRotation;
                         _kneePose = _knee.localRotation;
+                        _anklePosition = _foot.localPosition;
                         _anklePose = _foot.localRotation;
                         var shoe = _foot.rotation;
-                        var goal = _foot.position - outward * (flare * .91f * run);
+                        var goal = _foot.position - outward * (Mathf.Max(0, flare) * moving);
+                        if (contact > .05f)
+                        {
+                            if (!_planted || (_contact - goal).sqrMagnitude > .12f * .12f) _contact = goal;
+                            _planted = true;
+                            _contact.y = goal.y - Mathf.Clamp(clearance, -.01f, .015f);
+                            _contact = goal + Vector3.ClampMagnitude(_contact - goal, .036f);
+                            goal = Vector3.Lerp(goal, _contact, contact);
+                        }
+                        // Roll the rear shoe around its toe during push-off.
+                        // At heel strike the leading toes lift slightly. Keep
+                        // the sole level while the body travels over it.
+                        float push = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.16f, .40f, -step));
+                        float land = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.22f, .43f, step));
+                        float pitch = (22f * push - 9f * land) * moving * (1f - .7f * run);
+                        float pivot = pitch >= 0 ? .155f : -.068f;
+                        var ankleToGround = (root.forward * pivot - root.up * .072f) * height;
+                        var roll = Quaternion.AngleAxis(pitch, root.right);
+                        goal += ankleToGround - roll * ankleToGround;
                         var pole = Vector3.ProjectOnPlane(_knee.position - _thigh.position,
                             _foot.position - _thigh.position).normalized;
                         // Preserve the sampled bend direction at the threshold,
                         // then ease the knee toward the line of travel.
                         var aim = Vector3.Lerp(pole,root.forward + outward * .05f,
-                            Mathf.InverseLerp(0f,.085f,flare) * run);
+                            Mathf.InverseLerp(0f,.085f,flare) * moving);
                         _legPosed = Bend(_thigh,_knee,_foot,goal,aim);
-                        if (_legPosed) _foot.rotation = shoe;
+                        if (_legPosed) _foot.rotation = roll * shoe;
                     }
                 }
-                var free = new Vector3(side * (.24f - pump * .04f),1.045f + .08f*pump,.215f + .135f*pump);
-                var lead = new Vector3(side * .25f,.975f + .055f*run + .024f*pump,.265f + .035f*pump);
+                // All three rigs include a right-hand prop. The walk clips
+                // scale its bone to zero when hidden. Only a visible prop
+                // needs the captured right-hand grip, never the other hand.
+                if (side > 0f && person._carrying && person._accessory != null &&
+                    person._accessory.localScale.sqrMagnitude > .01f) return;
                 var armLength = Vector3.Distance(_upper.position,_lower.position)
                     + Vector3.Distance(_lower.position,_hand.position);
-                var drop = root.right * (side * .102f) - root.up + root.forward * (.04f + .40f*pump);
-                var walk = _upper.position + drop.normalized * (.98f * armLength);
-                var handsFree = Vector3.Lerp(walk,root.TransformPoint(free * height),run);
+                // Size hand travel from the actual shoulder and arm length. A
+                // fixed height puts a shorter jogger's lead fist at eye level.
+                var shoulder = root.InverseTransformPoint(_upper.position);
+                var free = new Vector3(side * (.21f - pump * .032f) * height,
+                    shoulder.y - armLength * (.52f - .17f*pump), (.18f + .16f*pump) * height);
+                var lead = new Vector3(side * .25f,.975f + .055f*run + .024f*pump,.265f + .035f*pump);
+                // Let the elbow flex as the hand rises. Target the hand in
+                // torso space so animated shoulder motion does not cancel the
+                // backswing on the longer-stride rig.
+                var walk = root.TransformPoint(new Vector3(
+                    shoulder.x + side * (.05f - pump * .021f) * height,
+                    shoulder.y - armLength * (.965f - .095f * pump * pump - .034f * pump),
+                    (.048f + pump * .37f) * armLength));
+                var handsFree = Vector3.Lerp(walk,root.TransformPoint(free),run);
                 Reach(root,Vector3.Lerp(handsFree,root.TransformPoint(lead * height),grip),side,
                     Mathf.Max(moving,grip),grip,run);
             }
@@ -364,9 +453,17 @@ namespace CarCrash
                 var bend = Vector3.ProjectOnPlane(bias,direction).normalized;
                 float along = (a*a - b*b + d*d) / (2f*d);
                 var offset = direction * along + bend * Mathf.Sqrt(Mathf.Max(0,a*a-along*along));
-                start.rotation = Quaternion.FromToRotation(joint.position - origin,offset) * start.rotation;
-                joint.rotation = Quaternion.FromToRotation(end.position - joint.position,
-                    origin + direction * d - joint.position) * joint.rotation;
+                // In these rigs the foot is keyed directly under the armature.
+                // Preserve the original shin direction before rotating the thigh
+                // and move the separate shoe transform to the solved endpoint.
+                var separate = !end.IsChildOf(joint);
+                var lower = end.position - joint.position;
+                var turn = Quaternion.FromToRotation(joint.position - origin,offset);
+                start.rotation = turn * start.rotation;
+                var tip = origin + direction * d;
+                joint.rotation = Quaternion.FromToRotation(separate ? turn * lower : end.position - joint.position,
+                    tip - joint.position) * joint.rotation;
+                if (separate) end.position = tip;
                 return true;
             }
 
@@ -378,7 +475,7 @@ namespace CarCrash
                 _wristPose = _hand.localRotation;
                 // Keep the free elbow clear of the torso on the backswing.
                 var bias = grip < 0f ? root.right * (side * .48f) - root.up :
-                    root.right * (side * (.28f + .23f * run)) - root.up * (1f - .6f * run) - root.forward;
+                    root.right * (side * (.19f - .09f * run)) - root.up * (1f - .24f * run) - root.forward;
                 if (!Bend(_upper,_lower,_hand,goal,bias)) return goal;
                 for (int i=0;i<_digits.Length;i++)
                     if (_digits[i] != null) _rest[i] = _digits[i].localRotation;

@@ -6,16 +6,27 @@ namespace CarCrash
     public sealed partial class RacingHudView
     {
         private GameObject _careerReport;
+        private RacingHudGraphic _wantedStars;
+        private RectTransform _chaseClock;
+        private Image _chaseFill;
         private Text _raceRank, _careerHeadline, _careerDetails, _careerPoints, _careerAdvice;
 
-        private void BuildLiveProgress(Transform root, float width, float top)
+        private void BuildLiveProgress(Transform root, float center, float width, float top)
         {
-            var panel = Shape(root, "Navigation hint background", (_width - width) * .5f, top, width, 36,
+            var panel = Shape(root, "Navigation hint background", center - width * .5f, top, width, 36,
                 RacingHudGraphic.Shape.Panel, NightPanel);
             panel.cornerRadius = 13;
             _eventBacking = panel.gameObject;
             _eventLabel = FitLine(Label(panel.transform, "", 10, 3, width - 20, 28, 16, White, TextAnchor.MiddleCenter), 11);
             _raceRank = FitLine(Label(panel.transform, "", 10, 29, width - 20, 26, 15, Accent, TextAnchor.MiddleCenter), 11);
+            var starWidth = Mathf.Min(width * .33f, 110f);
+            _wantedStars = Shape(panel.transform, "Wanted stars", 10, 7, starWidth, 20,
+                RacingHudGraphic.Shape.WantedStars, new Color32(255, 202, 72, 255));
+            _wantedStars.gameObject.SetActive(false);
+            var timerWidth = Mathf.Min(300f, width - 36f);
+            _chaseClock = Meter(panel.transform, "Pursuit timer", (width - timerWidth) * .5f, 29, timerWidth, 3f, Accent);
+            _chaseFill = _chaseClock.GetComponent<Image>();
+            _chaseClock.parent.gameObject.SetActive(false);
             _eventBacking.SetActive(false);
         }
 
@@ -28,31 +39,127 @@ namespace CarCrash
             }
             var race = _session.Competition;
             var status = _session.IsDuel ? _session.DuelStatus : race.Status;
-            var ranked = !string.IsNullOrEmpty(status);
+            var wanted = race.WantedLevel > 0;
+            var ranked = wanted || !string.IsNullOrEmpty(status);
             var hint = DrivingInstruction(course, hits, ranked);
             var hasHint = !string.IsNullOrEmpty(hint);
             _eventBacking.SetActive(ranked || hasHint);
+            _wantedStars.gameObject.SetActive(wanted);
             if (!_eventBacking.activeSelf) return;
             var box = (RectTransform)_eventBacking.transform;
             var height = ranked && hasHint ? 58f : 34f;
+            var timer = Mathf.Max(race.EscapeProgress, race.BustProgress);
+            var timing = wanted && timer > 0f;
+            Color tint = race.BustProgress > 0 ? new Color32(255, 126, 105, 255) : Accent;
+            var track = (RectTransform)_chaseClock.parent;
+            track.gameObject.SetActive(timing);
+            if (timing)
+            {
+                track.anchoredPosition = new Vector2(track.anchoredPosition.x, 5f - height);
+                _chaseFill.color = tint;
+                SetFill(_chaseClock, timer);
+            }
             if (box.sizeDelta.y != height) box.sizeDelta = new Vector2(box.sizeDelta.x, height);
             _eventLabel.gameObject.SetActive(hasHint);
             _raceRank.gameObject.SetActive(ranked);
             if (hasHint) SetText(_eventLabel, hint);
             if (ranked)
             {
-                SetText(_raceRank, status);
-                _raceRank.color = race.WantedLevel > 0 ? CoastalHudTheme.Amber : Accent;
-                _raceRank.rectTransform.anchoredPosition = new Vector2(10, hasHint ? -29 : -4);
+                SetText(_raceRank, string.IsNullOrEmpty(status) ? "Police chase" : status);
+                var y = hasHint ? 29f : 4f;
+                var width = box.sizeDelta.x - 20f;
+                var x = 10f;
+                if (wanted)
+                {
+                    // Share the existing status row so navigation and hit receipts stay visible.
+                    width = Mathf.Min(width, 310f);
+                    x = (box.sizeDelta.x - width) * .5f;
+                    _wantedStars.rectTransform.anchoredPosition = new Vector2(x, -y - 3f);
+                    if (_wantedStars.value != race.WantedLevel)
+                    {
+                        _wantedStars.value = race.WantedLevel;
+                        _wantedStars.SetVerticesDirty();
+                    }
+                    var reserved = _wantedStars.rectTransform.sizeDelta.x + 8f;
+                    x += reserved;
+                    width -= reserved;
+                }
+                _raceRank.color = timing ? tint : wanted ? CoastalHudTheme.Amber : Accent;
+                _raceRank.rectTransform.anchoredPosition = new Vector2(x, -y);
+                _raceRank.rectTransform.sizeDelta = new Vector2(width, 26f);
             }
         }
 
+        private void RefreshDriveCard(ImpactMission course, string caption, bool combo)
+        {
+            bool trial = _session.IsTrial;
+            bool timed = _session.IsTimed;
+            var elapsed = Mathf.FloorToInt(_session.ElapsedSeconds);
+            var limit = Mathf.CeilToInt(_session.RunLimit);
+            int remaining = Mathf.Max(0, limit - elapsed);
+            bool warning = timed && remaining <= 10;
+            string clock = warning ? $"{remaining}s left" : trial && !_session.CareerSprint
+                ? $"{elapsed / 60}:{elapsed % 60:00} / {limit / 60}:{limit % 60:00}"
+                : timed ? $"{remaining / 60:00}:{remaining % 60:00}" : $"{elapsed / 60:00}:{elapsed % 60:00}";
+            SetText(_timer, clock);
+            _timer.color = warning ? new Color32(255, 133, 99, 255) : White;
+            SetText(_modeCaption, _session.DrivingDemoActive ? "Driving demo" : _session.IsDuel ? "Wi-Fi race" :
+                _session.InCareer ? $"Mission {_session.CareerIndex+1:00}" : trial ? _session.DailyTrial ? "Daily race" : "Street race" :
+                _session.TrackingDaily ? "Daily drive" : course != null ? "Impact Run" : "Free Drive");
+
+            if (trial) caption = "Gates";
+            Color color = combo ? CoastalHudTheme.Amber : Muted;
+            if ((_session.InCareer && course != null) || _session.TrackingDaily)
+            {
+                var goal = _session.TrackingDaily ? _session.TrackedGoal : _session.Goal;
+                var value = goal.Progress(_session);
+                var count = $"{Mathf.Min(value, goal.Target)}/{goal.Target}";
+                bool ready = !goal.Trial && value >= goal.Target;
+                caption = goal.Goal switch
+                {
+                    CoastGoal.Targets => ready ? $"{count}  Finish" : $"Hits {count}",
+                    CoastGoal.Score => ready ? "Finish run" : $"Goal {goal.Target}",
+                    CoastGoal.Sprint => "Gates",
+                    CoastGoal.Podium => goal.Target == 1 ? "Finish first" : $"Top {goal.Target}",
+                    CoastGoal.Hits => $"Hits {count}",
+                    CoastGoal.Escape => $"Escape {count}",
+                    CoastGoal.Trick => $"Tricks {count}",
+                    CoastGoal.Distance => count + " m",
+                    CoastGoal.Speed => count + " km/h",
+                    _ => caption
+                };
+                color = ready ? Accent : CoastalHudTheme.Amber;
+            }
+            SetText(_scoreCaption, caption);
+            _scoreCaption.color = color;
+        }
+
+        private string DailyInstruction(bool finished = false)
+        {
+            if (_session.DailyExpired) return "Daily reset  /  Pick a new challenge at Home";
+            var task = _session.TrackedGoal;
+            var progress = task.Progress(_session);
+            if (progress < task.Target) return finished ? $"{task.Title}  /  {progress} of {task.Target}" : task.Objective;
+            if (_session.DailyPaid) return "Challenge complete  /  Already paid today";
+            if (finished) return $"{task.Title}  /  Complete";
+            return _session.Phase == CarCrashHudInput.RunPhase.Paused
+                ? "Goal met  /  End drive to collect 200 CR"
+                : "Goal met  /  Pause and end drive for +200 CR";
+        }
+
+        private float _repairHintUntil;
+        private bool _wasPowerLimited;
+
         private string DrivingInstruction(ImpactMission course, int hits, bool ranked)
         {
+            if (_session.scoring.PowerLimited && !_wasPowerLimited) _repairHintUntil = _session.ElapsedSeconds + 3f;
+            _wasPowerLimited = _session.scoring.PowerLimited;
+            if (_session.Coast.Airborne) return _session.Coast.Hint;
+            if (_session.scoring.PowerLimited && _session.ElapsedSeconds < _repairHintUntil)
+                return Application.isMobilePlatform ? "Low power   •   Tap reset to repair" : "Low power   •   Press R to repair";
             if (_session.RecoverySuggested)
                 return Application.isMobilePlatform ? "Stuck? Tap the reset arrow next to pause" : "Press R to recover";
             if (_session.DrivingDemoActive) return _session.DrivingDemoHint;
-            if (_session.Coast.Airborne) return _session.Coast.Hint;
             if (course != null)
             {
                 if (_session.ElapsedSeconds < 4f && course.PassedCheckpoints == 0)
@@ -63,7 +170,14 @@ namespace CarCrash
                 return course.Hint(_session.vehicle.transform);
             }
             var navigation = _session.Navigation.Hint;
-            if (!string.IsNullOrEmpty(navigation)) return TitleCase(navigation);
+            if (!string.IsNullOrEmpty(navigation)) return TitleCase(navigation).Replace("Km/H", "km/h").Replace(" In ", " in ");
+            if (_session.TrackingDaily)
+            {
+                var task = _session.TrackedGoal;
+                if (_session.DailyExpired || task.Progress(_session) >= task.Target || _session.ElapsedSeconds < 5f ||
+                    string.IsNullOrEmpty(_session.Coast.Hint))
+                    return DailyInstruction();
+            }
             var ramp = _session.Coast.Hint;
             if (_session.InCareer)
             {
@@ -73,7 +187,7 @@ namespace CarCrash
                 // instructions replace it only while the player needs to act.
                 return entry.Goal switch
                 {
-                    CoastGoal.Launch => $"Jump {entry.Target} m   •   Hit the ramp at {5 * Mathf.CeilToInt(entry.Target * .5f)}+ km/h",
+                    CoastGoal.Launch => $"Jump {entry.Target} m   •   Hit the ramp at {entry.JumpSpeed}+ km/h",
                     CoastGoal.Trick => $"Land tricks   {value}/{entry.Target}   •   Tap Trick in the air",
                     CoastGoal.Distance => $"Drive   {value:N0} / {entry.Target:N0} m",
                     CoastGoal.Hits => $"Smash cars or props   {value} / {entry.Target}",
@@ -110,14 +224,32 @@ namespace CarCrash
         private void ShowCareerReport()
         {
             var e=_session.Goal;
-            SetText(_careerHeadline,_session.GoalAchieved ? "Mission complete" : "Try again");
+            SetText(_careerHeadline,_session.GoalAchieved ? "Mission complete" :
+                _session.Mission.TimedOut ? "Time’s up" : "Try again");
             _careerHeadline.color=_session.GoalAchieved ? Accent : Energy;
             SetText(_careerDetails,$"{e.Index+1:00}   /   {e.Title}");
             SetText(_careerPoints,_session.Earnings);
-            string stats=e.Trial ? $"P{_session.Competition.Position}     /     {TimeTrialCareer.Format(_session.ElapsedSeconds)}" :
-                _session.IsMission ? $"{_session.Mission.Score} points   /   {_session.Mission.Hits} hits" :
-                $"{_session.scoring.Score:N0} points   /   {_session.Coast.Tricks} "+(_session.Coast.Tricks==1 ? "trick" : "tricks");
-            SetText(_careerAdvice,stats+"\n"+(_session.GoalAchieved ? $"Balance   /   {CoastWallet.Balance:N0} CR" : e.Objective));
+            int value = e.Progress(_session);
+            var progress = $"{value:N0} / {e.Target:N0}";
+            string stats = e.Goal switch
+            {
+                CoastGoal.Visit => (_session.GoalAchieved ? "Reached " : "Destination   ") +
+                    TitleCase(CityRoadNetwork.Places[e.Route].name),
+                CoastGoal.Speed => $"Top speed   {progress} km/h",
+                CoastGoal.Distance => $"Distance   {progress} m",
+                CoastGoal.Launch => $"Longest jump   {progress} m",
+                CoastGoal.Trick => $"Tricks landed   {progress}",
+                CoastGoal.Heat => $"Peak wanted level   {progress}",
+                CoastGoal.Escape => $"Escapes   {progress}",
+                CoastGoal.Combo => $"Longest chain   {progress} hits",
+                CoastGoal.Hits or CoastGoal.Targets => $"Hits   {progress}",
+                CoastGoal.Sprint => $"Time   {TimeTrialCareer.Format(_session.ElapsedSeconds)}   /   {e.Target}s goal",
+                CoastGoal.Podium => $"Position   P{value}   /   Top {e.Target}",
+                _ => $"Points   {progress}"
+            };
+            var detail = _session.GoalAchieved ? $"Balance   /   {CoastWallet.Balance:N0} CR" :
+                _session.CareerSprint && _session.Mission.TimedOut ? "Deadline missed   •   Retry to beat the clock" : e.Objective;
+            SetText(_careerAdvice, stats + "\n" + detail);
         }
     }
 }

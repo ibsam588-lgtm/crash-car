@@ -75,11 +75,25 @@ namespace CarCrash
         {
             get
             {
-                if (Phase == RunPhase.Countdown || ElapsedSeconds < 3f && vehicle.SpeedKmh < 4f)
+                var position = vehicle.transform.position;
+                if (Phase == RunPhase.Countdown || vehicle.SpeedKmh < 4f &&
+                    Mission.PassedCheckpoints == 0 && position.z < DemoCourse.Start.z + 8f)
                     return Application.isMobilePlatform ? "Hold Gas to move" : "Hold Gas or W to move";
-                if (Mission.PassedCheckpoints == 0)
-                    return "Slow down and follow the amber arrow right";
-                return "Turn left, hit the marked props, and cross the finish";
+                if (Mission.Guidance.Count == 0) return "";
+                var first = Mission.PassedCheckpoints == 0;
+                var turn = Mission.NextGate.Turns[0];
+                var delta = Mission.Guidance[0] - position;
+                delta.y = 0;
+                if (first ? position.z > turn.z + 11f : position.x > turn.x + 11f)
+                    return Application.isMobilePlatform ? "Missed the turn? Tap the reset arrow" : "Missed the turn? Press R to retry";
+                if (Vector3.Dot(vehicle.transform.forward, delta.normalized) < -.45f)
+                    return "Turn around and follow the arrows";
+                if (Mission.Guidance.Count > 1 && delta.magnitude > 15f)
+                    return first ? "Hit the cones, then turn right at the arrow" : "Follow the road to the left turn";
+                var corner = first ? "right" : "left";
+                if (Mission.Guidance.Count > 1 || Mathf.Abs(Vector3.SignedAngle(vehicle.transform.forward, delta, Vector3.up)) > 35f)
+                    return vehicle.SpeedKmh > 35f ? $"Brake, then turn {corner}" : $"Turn {corner} at the arrow";
+                return first ? "Drive through the checkpoint" : "Hit the marked props and cross the finish";
             }
         }
     }

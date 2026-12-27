@@ -16,6 +16,12 @@ namespace CarCrashEditor
             ValidateCareer();
             ValidateDaily();
             ValidateWallet();
+            Require(CarCrashHudInput.FreeDriveReward(0, 100000, 0, 0, 0, 200) == 1200,
+                "Five-star escape is still paid after hitting the base cap");
+            Require(CarCrashHudInput.FreeDriveReward(1, 100, 0, 0, 1, 0) == 0,
+                "A bust cannot turn the base reward negative");
+            Require(TimeTrialCareer.Format(45.005f) == "00:45.01" &&
+                TimeTrialCareer.Medal(TimeTrialCareer.Levels[0],45.005f) == "Silver", "Race clock agrees with medal cutoff");
             Debug.Log("[Coast progress] PASS 60 missions, chapter unlocks, masks, daily rewards, wallet and garage");
         }
 
@@ -200,6 +206,12 @@ namespace CarCrashEditor
                 }
                 Require(stock.topSpeed == 216 && stock.acceleration > 8 && stock.steering == 35 &&
                     stock.impactResistance > .3f, "Performance did not improve");
+                var damage = shell.AddComponent<CrashScoring>();
+                damage.RegisterSceneryDamage(Vector3.zero, 115f);
+                Require(Mathf.Abs(damage.Damage - 9.5f * (1f - stock.DamageReduction)) < .001f,
+                    "Damage applied differs from the garage protection gauge");
+                for (var hit = 0; hit < 24; hit++) damage.RegisterSceneryDamage(Vector3.zero, 115f);
+                Require(damage.PowerLimited && damage.PowerLoss > .5f, "Heavy damage should limit power");
             }
             finally { UnityEngine.Object.DestroyImmediate(shell); }
         }

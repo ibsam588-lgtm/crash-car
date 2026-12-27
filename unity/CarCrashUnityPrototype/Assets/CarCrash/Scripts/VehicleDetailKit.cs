@@ -109,7 +109,7 @@ namespace CarCrash
         public void SetSignals(bool braking, bool reversing)
         {
             if (_lensMaterial != null && (_braking != braking || _reversing != reversing))
-                _lensMaterial.SetVector("_Signals", new Vector4(braking ? 1f : .13f, reversing ? 1f : 0f, braking ? 1f : 0f, 0f));
+                _lensMaterial.SetVector("_Signals", new Vector4(braking ? 1.25f : .13f, reversing ? 1f : 0f, braking ? 1f : 0f, 0f));
             if (_braking != braking)
             {
                 _braking = braking;

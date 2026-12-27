@@ -23,6 +23,7 @@ namespace CarCrash
         private CityHydrants _hydrants;
         private static readonly Vector3 PlateMount = Vector3.back * .135f;
         private StreetContactShade _contact;
+        internal void RegisterTraffic(MovingTrafficObstacle car) => _contact?.RegisterTraffic(car);
         private void Awake() => _hydrants = new CityHydrants(this);
         private void FixedUpdate() => _hydrants?.CheckTruckBumper();
         private void OnDestroy()

@@ -58,10 +58,11 @@ namespace CarCrash
             private readonly List<int> _triangles = new();
             private readonly List<Color32> _colors = new();
             private readonly List<BoneWeight> _weights = new();
+            private readonly List<int> _tips = new();
             private const int Sides = 12;
             private Color _fur, _light, _shade;
-            private readonly Color _dark = new(.091f,.073f,.068f);
-            private readonly Color _white = new(.92f,.87f,.76f);
+            private readonly Color _dark = new(.097f,.082f,.075f);
+            private readonly Color _white = new(.85f,.81f,.73f);
 
             // A cross-section is a lateral radius, a depth radius and a centreline.
             private readonly struct Ring
@@ -83,6 +84,8 @@ namespace CarCrash
                 int first = _vertices.Count;
                 foreach (var s in sections)
                 {
+                    bool tip = Mathf.Abs(s.X) + Mathf.Abs(s.Y) < .00001f;
+                    if (tip) _tips.Add(_vertices.Count);
                     var skin = new BoneWeight { boneIndex0 = s.Joint, weight0 = 1f - s.Blend,
                         boneIndex1 = s.Blend > 0 ? s.Joint + 1 : 0, weight1 = s.Blend };
                     for (int i = 0; i < Sides; i++)
@@ -94,9 +97,24 @@ namespace CarCrash
                         _vertices.Add(v);
                         _weights.Add(skin);
                         var tint = s.Color;
+                        if (tip) h = 0;
                         if (!down) tint *= Mathf.Lerp(.78f,1.06f,(h + 1f) * .5f);
-                        if (!down && s.Joint == 0 && h < -.4f)
-                            tint = Color.Lerp(tint, _light, Mathf.InverseLerp(-.42f,-1f,h) * .86f);
+                        if (!down && s.Joint == 0)
+                        {
+                            // Wrap the lighter belly up the lower rib cage and
+                            // feather the saddle into the flanks of the coat.
+                            float bib = Mathf.InverseLerp(.075f,.245f,v.z);
+                            tint = Color.Lerp(tint, _light, Mathf.InverseLerp(-.46f + .33f*bib,-1f,h) * .78f);
+                            tint = Color.Lerp(tint, _fur, Mathf.InverseLerp(.38f,-.33f,h) *
+                                Mathf.InverseLerp(-.89f,-.49f,h) * .71f);
+                        }
+                        if (s.X > .045f && s.Y > .045f)
+                        {
+                            // Stable guard-hair bands in bind space. Keep the
+                            // eyes, nose, small hardware and paws unmodulated.
+                            float stripe = Mathf.Sin(v.y * 73f + Mathf.Abs(v.x) * 46f + v.z * 17f);
+                            tint *= .96f + .065f * stripe;
+                        }
                         if (QualitySettings.activeColorSpace == ColorSpace.Linear) tint = tint.linear;
                         tint.a = 0;
                         _colors.Add(tint);
@@ -108,49 +126,57 @@ namespace CarCrash
                 }
             }
 
-            private void Oval(float x,float y,float z,float rx,float ry,float rz,Color c,int joint)
+            private void Oval(float x,float y,float z,float rx,float ry,float rz,Color c,int joint,float blend=0f)
             {
                 var sections = new Ring[7];
                 for (int i=0;i<=6;i++)
                 {
                     float a = Mathf.PI*i/6;
-                    sections[i] = new Ring(y,z-Mathf.Cos(a)*rz,rx*Mathf.Sin(a),ry*Mathf.Sin(a),c,joint,0,x);
+                    sections[i] = new Ring(y,z-Mathf.Cos(a)*rz,rx*Mathf.Sin(a),ry*Mathf.Sin(a),c,joint,blend,x);
                 }
                 Loft(false, sections);
             }
 
             public Mesh Build(int coat, Transform[] joints)
             {
-                _fur = coat switch { 0 => new Color(.64f,.34f,.17f), 1 => new Color(.8f,.58f,.32f),
-                    _ => new Color(.235f,.21f,.19f) };
-                _light = Color.Lerp(_fur,_white,.86f);
+                _fur = coat switch { 0 => new Color(.525f,.335f,.207f), 1 => new Color(.68f,.51f,.335f),
+                    _ => new Color(.26f,.24f,.225f) };
+                _light = Color.Lerp(_fur,_white, coat == 2 ? .36f : .77f);
                 _shade = Color.Lerp(_fur,_dark,.45f);
                 var back = coat == 0 ? new Color(.23f,.185f,.14f) : _fur*.9f;
                 Loft(false,
                     new(.409f,-.36f,0,0,_shade), new(.413f,-.322f,.103f,.104f,_fur),
-                    new(.421f,-.239f,.142f,.144f,back), new(.427f,-.124f,.119f,.122f,back),
-                    new(.418f,-.02f,.126f,.138f,back), new(.403f,.09f,.147f,.17f,back),
-                    new(.407f,.178f,.138f,.175f,_fur), new(.414f,.246f,.106f,.141f,_light),
+                    new(.421f,-.239f,.132f,.142f,back), new(.432f,-.124f,.107f,.115f,back),
+                    new(.424f,-.065f,.113f,.124f,back), new(.412f,.01f,.127f,.146f,back),
+                    new(.403f,.09f,.136f,.162f,back), new(.407f,.178f,.13f,.17f,_fur),
+                    new(.414f,.246f,.106f,.141f,_light),
                     new(.428f,.297f,.062f,.092f,_light), new(.447f,.316f,0,0,_light));
                 Loft(true, new(.617f,.322f,.056f,.06f,_fur,Head), new(.551f,.29f,.097f,.103f,_fur,0,.65f),
                     new(.47f,.223f,.116f,.125f,_fur),new(.389f,.181f,.08f,.04f,_light));
-                var band = coat == 1 ? new Color(.04f,.4f,.46f) : new Color(.75f,.12f,.073f);
+                var band = coat == 1 ? new Color(.045f,.35f,.39f) : new Color(.53f,.105f,.073f);
                 Loft(true, new(.542f,.274f,.097f,.11f,_shade,0,.48f),new(.537f,.27f,.108f,.119f,band,0,.46f),
                     new(.506f,.246f,.119f,.126f,band,0,.28f),new(.501f,.243f,.113f,.117f,_shade,0,.27f));
+                // Brass hardware below the throat, part of the same skinned draw.
+                var brass = new Color(.79f,.63f,.32f);
+                Oval(0,.505f,.372f,.006f,.018f,.005f,brass,0,.28f);
+                Oval(0,.48f,.368f,.019f,.022f,.004f,brass,0,.28f);
                 Loft(false, new(.586f,.208f,0,0,_fur,Head),new(.596f,.253f,.077f,.085f,_fur,Head),
-                    new(.602f,.315f,.109f,.106f,_fur,Head),new(.597f,.366f,.103f,.098f,_fur,Head),
-                    new(.594f,.412f,.079f,.071f,_fur,Head),new(.578f,.433f,.064f,.047f,_light,Head),
-                    new(.567f,.496f,.055f,.041f,_light,Head),new(.565f,.525f,.046f,.037f,_light,Head),
-                    new(.563f,.549f,0,0,_shade,Head));
+                    new(.602f,.315f,.104f,.10f,_fur,Head),new(.597f,.366f,.098f,.095f,_fur,Head),
+                    new(.594f,.403f,.084f,.076f,_fur,Head),new(.586f,.422f,.071f,.061f,_shade,Head),
+                    new(.578f,.44f,.058f,.049f,Color.Lerp(_light,_fur,.45f),Head),
+                    new(.568f,.496f,.053f,.042f,_light,Head),new(.565f,.525f,.046f,.037f,_light,Head),
+                    new(.563f,.549f,0,0,_light,Head));
                 Oval(0,.53f,.451f,.049f,.009f,.078f,_dark,Head);
                 Oval(0,.517f,.438f,.048f,.014f,.08f,_light,Head);
-                Oval(0,.585f,.528f,.035f,.024f,.019f,_dark,Head);
+                Oval(0,.585f,.531f,.032f,.02f,.019f,_dark,Head);
                 foreach (float side in new[]{-1f,1f})
                 {
-                    float x = .063f*side;
-                    Oval(x,.618f,.414f,.019f,.014f,.012f,_shade,Head);
-                    Oval(x,.618f,.421f,.012f,.011f,.01f,_dark,Head);
-                    Oval(x+.002f,.621f,.43f,.003f,.003f,.002f,_white,Head);
+                    float x = .058f*side;
+                    Oval(x,.618f,.412f,.021f,.014f,.012f,_shade,Head);
+                    Oval(x,.636f,.403f,.019f,.009f,.01f,Color.Lerp(_fur,_light,.33f),Head);
+                    Oval(x,.618f,.42f,.011f,.009f,.009f,_dark,Head);
+                    Oval(x+.002f,.621f,.428f,.0023f,.0023f,.002f,_white,Head);
+                    Oval(.014f*side,.586f,.547f,.007f,.004f,.003f,Color.black,Head);
                     if (coat == 2)
                         Loft(true,new(.79f,.274f,0,0,_dark,Head,0,.096f*side),
                             new(.717f,.301f,.024f,.022f,_shade,Head,0,.081f*side),
@@ -179,7 +205,14 @@ namespace CarCrash
                         new(.105f,ankle,.024f,.029f,_light,j+1,0,x),
                         new(.052f,foot.z,.026f,.027f,_light,j+1,.5f,x),
                         new(.023f,foot.z,0,0,_light,j+2,0,x));
-                    Oval(x,.034f,foot.z+.019f,.037f,.031f,.051f,_light,j+2);
+                    // Flatten the sole and taper the heel so the stance paws
+                    // make broad contact instead of balancing on a sphere.
+                    Loft(false,new(.036f,foot.z-.027f,0,0,_shade,j+2,0,x),
+                        new(.034f,foot.z-.016f,.024f,.03f,_light,j+2,0,x),
+                        new(.029f,foot.z+.012f,.033f,.028f,_light,j+2,0,x),
+                        new(.022f,foot.z+.046f,.03f,.021f,_light,j+2,0,x),
+                        new(.019f,foot.z+.063f,.018f,.014f,Color.Lerp(_light,_fur,.4f),j+2,0,x),
+                        new(.017f,foot.z+.069f,0,0,_shade,j+2,0,x));
                 }
                 var bind = new Matrix4x4[joints.Length];
                 for(int i=0;i<bind.Length;i++) bind[i] = Matrix4x4.Translate(-joints[i].localPosition);
@@ -190,6 +223,18 @@ namespace CarCrash
                 mesh.boneWeights = _weights.ToArray();
                 mesh.bindposes = bind;
                 mesh.RecalculateNormals();
+                // Coincident vertices on each end cap otherwise produce dark
+                // spokes, especially across the chest and the dog's muzzle.
+                var normals = mesh.normals;
+                foreach (int first in _tips)
+                {
+                    var sum = Vector3.zero;
+                    for (int i=0;i<Sides;i++) sum += normals[first+i];
+                    if (sum.sqrMagnitude < .0001f) continue;
+                    sum.Normalize();
+                    for (int i=0;i<Sides;i++) normals[first+i] = sum;
+                }
+                mesh.normals = normals;
                 mesh.RecalculateBounds();
                 mesh.UploadMeshData(true);
                 return mesh;
