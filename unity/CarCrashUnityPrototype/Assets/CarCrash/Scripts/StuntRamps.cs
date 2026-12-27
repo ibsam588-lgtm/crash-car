@@ -6,6 +6,13 @@ namespace CarCrash
     internal sealed class StuntRamps
     {
         internal const float Length = 11f;
+        // The map, approach guidance and physical decks must share their headings.
+        internal static readonly (string name, Vector3 position, float yaw, float width)[] Specs =
+        {
+            ("Old Town launch", new Vector3(2.3f, .026f, 14), 0f, 4.1f),
+            ("Apex entrance jump", new Vector3(-216, .025f, 536), 0f, 6f),
+            ("Apex return jump", new Vector3(-196, .025f, 572), 180f, 5f)
+        };
         private const float Height = 1.36f;
         private readonly GameObject _root = new("Free Drive / jump ramps");
         private readonly Material _paint = new(Resources.Load<Shader>("ShopfrontFinish")) { name = "Apex fluorescent deck" };
@@ -16,12 +23,12 @@ namespace CarCrash
         {
             _root.SetActive(false);
             _mesh = BuildDeck();
-            Decks = new[]
+            Decks = new Transform[Specs.Length];
+            for (int i = 0; i < Specs.Length; i++)
             {
-                Install("Old Town launch", new Vector3(2.3f, .026f, 14), 0, 4.1f),
-                Install("Apex entrance jump", new Vector3(-216, .025f, 536), 0, 6f),
-                Install("Apex return jump", new Vector3(-196, .025f, 572), 180, 5f)
-            };
+                var spec = Specs[i];
+                Decks[i] = Install(spec.name, spec.position, spec.yaw, spec.width);
+            }
         }
 
         internal void SetActive(bool active)

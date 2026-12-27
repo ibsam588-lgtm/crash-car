@@ -6,8 +6,6 @@ namespace CarCrash
 {
     internal sealed class PedestrianGait
     {
-        private const float JogMetersPerSecond = 3f;
-        private const float RunMetersPerSecond = 4.5f;
         private static readonly Dictionary<string, MotionClips> Clips = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly Animation _animation;
@@ -16,7 +14,7 @@ namespace CarCrash
         private readonly AnimationState _walk;
         private readonly AnimationState _jog;
         private readonly AnimationState _run;
-        private readonly float _walkMetersPerSecond;
+        private readonly float _walkMetersPerSecond, _jogMetersPerSecond, _runMetersPerSecond;
         private readonly float _stride, _phase;
         private AnimationState _playing;
 
@@ -45,9 +43,17 @@ namespace CarCrash
             _appearance = appearance;
             _phase = appearance.Phase;
             _stride = appearance.Stride;
-            _walkMetersPerSecond = Mathf.Max(.1f, walkMetersPerSecond);
             _walk = AddState(walkClip, "Walk");
             var character = appearance.Character;
+            // Median backward speed of the planted toe in the three imported
+            // clips, measured on each scaled prefab. Match it to ground speed.
+            (_walkMetersPerSecond, _jogMetersPerSecond, _runMetersPerSecond) = character switch
+            {
+                "maya" => (1.16f, 2.49f, 4.00f),
+                "sam" => (1.20f, 2.58f, 4.14f),
+                "harper" => (1.76f, 2.89f, 4.65f),
+                _ => (Mathf.Max(.1f, walkMetersPerSecond), 3f, 4.5f)
+            };
             if (character != null)
             {
                 if (!Clips.TryGetValue(character, out var clips))
@@ -79,8 +85,8 @@ namespace CarCrash
                 speed > jogThreshold && _jog != null ? _jog : _walk;
             if (state == null) return;
 
-            var pace = state == _run ? RunMetersPerSecond : state == _jog ? JogMetersPerSecond : _walkMetersPerSecond;
-            state.speed = state == _idle ? .93f + _phase * .14f : Mathf.Clamp(speed / (pace * _stride), .38f, 1.25f);
+            var pace = state == _run ? _runMetersPerSecond : state == _jog ? _jogMetersPerSecond : _walkMetersPerSecond;
+            state.speed = state == _idle ? .93f + _phase * .14f : Mathf.Clamp(speed / (pace * _stride), .15f, 1.32f);
             if (_playing == state) return;
 
             var previous = _playing;

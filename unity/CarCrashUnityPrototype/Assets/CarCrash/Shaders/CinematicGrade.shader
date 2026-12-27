@@ -10,6 +10,7 @@ Shader "Hidden/CarCrash/CinematicGrade"
         UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
         float4 _MainTex_TexelSize,_AOTexture_TexelSize,_BlurDirection;
         float _OcclusionStrength,_OcclusionRadius,_BloomStrength;
+        half _ElysianWindowLights;
         float depthAt(float2 uv)
         {
             #if UNITY_UV_STARTS_AT_TOP
@@ -50,7 +51,11 @@ Shader "Hidden/CarCrash/CinematicGrade"
         {
             float3 c=tex2D(_MainTex,i.uv).rgb;
             float peak=max(c.r,max(c.g,c.b));
-            return float4(c*saturate((peak-1.05)/max(peak,.001)),1);
+            // A soft knee also catches lamps in an LDR camera target.
+            half cut = lerp(.92h,.62h,_ElysianWindowLights);
+            half knee = clamp(peak-cut+.22h,0,.44h);
+            half light = max(peak-cut,knee*knee*1.13636h);
+            return float4(c * (light/max(peak,.001)),1);
         }
         float4 blurPass(v2f_img i):SV_Target
         {
@@ -72,13 +77,23 @@ Shader "Hidden/CarCrash/CinematicGrade"
                 ao+=tex2D(_AOTexture,uv).r*w;weight+=w;
             }
             ao/=weight;
-            float3 scene=tex2D(_MainTex,i.uv).rgb*lerp(1,ao,.78);
-            scene+=tex2D(_BloomTexture,i.uv).rgb*_BloomStrength;
-            scene=aces(scene*1.08);
+            float3 scene=tex2D(_MainTex,i.uv).rgb*lerp(1,ao,.9);
+            half night = smoothstep(.6h,1.h,_ElysianWindowLights);
+            half gold = saturate(_ElysianWindowLights*1.82h)*(1-night);
+            scene+=tex2D(_BloomTexture,i.uv).rgb*_BloomStrength*(1.32h + 1.8h*night);
+            // Cool skylight in the shade and a warmer shoulder on sunlit surfaces.
+            // Preserve the separation of black tyres, tarmac and shadow detail.
+            float brightness=dot(scene,float3(.2126,.7152,.0722));
+            half lit=smoothstep(.05,.62,brightness);
+            half3 sky=lerp(half3(.81,.975,1.18),half3(.78,.94,1.34),night);
+            sky=lerp(sky,half3(.84,.9,1.21),gold);
+            scene*=lerp(sky,half3(1.09,1.024,.956),lit);
+            scene=aces(max(scene,0)*(.99h+.08h*night));
             float luma=dot(scene,float3(.2126,.7152,.0722));
-            scene=lerp(luma.xxx,scene,.98);
-            float2 edge=i.uv*(1-i.uv.yx);
-            scene*=lerp(.94,1,pow(saturate(edge.x*edge.y*16),.25));
+            scene=lerp(luma.xxx,scene,1.045-.18*smoothstep(.35,.86,max(scene.r,max(scene.g,scene.b))-min(scene.r,min(scene.g,scene.b))));
+            scene+=float3(.0023,.0036,.0056)*(1-saturate(luma*4));
+            float2 edge=i.uv*2-1;
+            scene*=1-.12*smoothstep(.4,1.93,dot(edge,edge));
             return float4(scene,1);
         }
         ENDCG

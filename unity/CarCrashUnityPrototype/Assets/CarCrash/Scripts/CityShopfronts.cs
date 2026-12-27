@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 namespace CarCrash
 {
     /// <summary>Small, district-specific details for the street-facing side of downtown shops.</summary>
-    internal sealed class CityShopfronts : IDisposable
+    internal sealed partial class CityShopfronts : IDisposable
     {
         private readonly List<Mesh> _meshes = new();
         private readonly Material _finish;
@@ -34,6 +34,8 @@ namespace CarCrash
 
             _finish = new Material(shader) { name = "Coastal canvas and enamel", enableInstancing = true };
             var geometry = new Geometry();
+            DressCoast(city, geometry);
+            DressStreets(city, geometry);
             foreach (var section in sections)
             {
                 foreach (var shop in section.Value) geometry.Facade(shop, city.transform);
@@ -82,9 +84,10 @@ namespace CarCrash
         {
             foreach (var mesh in _meshes) Object.Destroy(mesh);
             if (_finish != null) Object.Destroy(_finish);
+            if (_palmLeaves != null) Object.Destroy(_palmLeaves);
         }
 
-        private sealed class Geometry
+        private sealed partial class Geometry
         {
             // Linear RGB and the amount of self-illumination, packed into one vertex stream.
             private static readonly Color32 Ink = new(5, 9, 13, 0);

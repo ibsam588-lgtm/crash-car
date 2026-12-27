@@ -46,6 +46,7 @@ namespace CarCrash
         public bool LaunchReady => Time.time >= _launchAt;
 
         private Rigidbody _body;
+        private CrashScoring _condition;
         private float _mobileSteer;
         private float _mobileThrottle;
         private float _mobileBrake;
@@ -53,6 +54,7 @@ namespace CarCrash
         private float _boostTimer;
         private float _launchAt;
         private float _wheelResetUntil;
+        private float _steeringResumeAt;
         private Vector3 _spawnPosition;
         private Quaternion _spawnRotation;
         private Quaternion _frontLeftRotationOffset = Quaternion.identity;
@@ -84,6 +86,7 @@ namespace CarCrash
         private void Awake()
         {
             _body = GetComponent<Rigidbody>();
+            _condition = GetComponent<CrashScoring>();
             _body.mass = 1350f;
             _body.centerOfMass = new Vector3(0f, -0.28f, 0.12f);
             _body.interpolation = RigidbodyInterpolation.Interpolate;
@@ -134,6 +137,7 @@ namespace CarCrash
         public void ResetForRelaunch(float delaySeconds = 1.15f)
         {
             _steadyUntil = 0f;
+            _steeringResumeAt = 0f;
             // The wheel reset suspends telemetry for a quarter second. Publish
             // zero speed immediately so the last slide cannot seed a fresh trail.
             SpeedKmh = CurrentSteer = CurrentThrottle = CurrentBrake = 0f;
@@ -191,13 +195,25 @@ namespace CarCrash
                 throttle = 1f;
             }
 
+            // Collision callbacks see the solver's kick. Keep the approach from
+            // the start of this step, before contact or render interpolation.
+            _incomingRotation = _body.rotation;
+            _incomingPosition = _body.position;
             if (Mathf.Abs(steer) > .05f) _steadyUntil = 0f;
-            CurrentSteer = SteeringResponse.Step(CurrentSteer, steer, SpeedKmh, Time.fixedUnscaledDeltaTime, Steering);
+            // Crash slow motion changes both clocks inside the contact callback.
+            // Derive one unscaled step from the current pair instead of sampling
+            // across the change, which can give a negative delta or a large spike.
+            float steeringStep = Time.timeScale > 0f ? Mathf.Min(.04f, Time.fixedDeltaTime / Time.timeScale) : 0f;
+            CurrentSteer = SteeringResponse.Step(CurrentSteer, steer, SpeedKmh, steeringStep, Steering);
             CurrentThrottle = throttle;
             CurrentBrake = brake;
 
+            // Heavy damage reduces forward power without snapping velocity down on impact.
+            // Keep steering, braking and reverse at full strength to get out of a pileup.
+            var loss = _condition != null && throttle > 0f ? _condition.PowerLoss : 0f;
             var speedLimit = throttle < 0f ? reverseSpeedKmh : _boostTimer > 0f ? maxSpeedKmh * 1.10f : maxSpeedKmh;
-            var torqueFalloff = Mathf.Clamp01(1f - Mathf.InverseLerp(speedLimit * 0.82f, speedLimit, SpeedKmh));
+            var driveLimit = speedLimit * (1f - .75f * loss);
+            var torqueFalloff = (1f - loss) * (1f - Mathf.InverseLerp(driveLimit * .82f, driveLimit, SpeedKmh));
             var torque = throttle * maxMotorTorque * torqueFalloff;
             if (_boostTimer > 0f && throttle > 0.1f)
             {
@@ -212,8 +228,9 @@ namespace CarCrash
 
             var steerAngle = SteeringResponse.WheelFraction(CurrentSteer, SpeedKmh) * maxSteerAngle;
             frontLeftCollider.steerAngle = frontRightCollider.steerAngle = steerAngle;
-            if (!StuntFlight && brake < 0.05f && handbrake < 0.05f)
-                AssistLowSpeedTurn(steerAngle);
+            var steeringGrip = 0f;
+            if (!StuntFlight && brake < 0.05f && handbrake < 0.05f && Time.fixedTime >= _steadyUntil)
+                steeringGrip = AssistGroundSteering(steer, steerAngle);
 
             frontLeftCollider.motorTorque = frontRightCollider.motorTorque = allWheelDrive ? torque*.5f : 0f;
             rearLeftCollider.motorTorque = rearRightCollider.motorTorque = allWheelDrive ? torque*.5f : torque;
@@ -225,7 +242,7 @@ namespace CarCrash
             rearRightCollider.brakeTorque = wheelBrake;
 
             if (!StuntFlight) _body.AddForce(-transform.up * downforce * _body.linearVelocity.magnitude, ForceMode.Force);
-            ApplyStability(speedLimit);
+            ApplyStability(speedLimit, steeringGrip);
             if (Time.fixedTime < _steadyUntil) SteadyAfterImpact(handbrake);
             ClampVelocity(collisionVelocityCapKmh);
         }
@@ -288,34 +305,43 @@ namespace CarCrash
             frontLeftCollider.steerAngle = frontRightCollider.steerAngle = 0f;
         }
 
-        private void AssistLowSpeedTurn(float steerAngle)
+        private void OnCollisionEnter(Collision collision)
         {
-            if (Mathf.Abs(steerAngle) < 0.5f || SpeedKmh >= 54f) return;
-            var forwardSpeed = Vector3.Dot(_body.linearVelocity, transform.forward);
-            if (Mathf.Abs(forwardSpeed) < 0.4f) return;
-            if ((!frontLeftCollider.isGrounded && !frontRightCollider.isGrounded) ||
-                (!rearLeftCollider.isGrounded && !rearRightCollider.isGrounded)) return;
+            // Let a hit deflect the car before traction and steering help return.
+            if (collision.impulse.magnitude > _body.mass * 1.5f)
+                _steeringResumeAt = Time.fixedTime + .24f;
+        }
 
-            // Aim for the ground turn implied by the front wheels and actual wheelbase.
-            // Signed speed naturally reverses the yaw when backing out of a turn.
+        private float AssistGroundSteering(float input, float steerAngle)
+        {
+            if (Time.fixedTime < _steeringResumeAt || transform.up.y < .75f) return 0f;
+            var forwardSpeed = Vector3.Dot(_body.linearVelocity, transform.forward);
+            if (Mathf.Abs(forwardSpeed) < 0.4f) return 0f;
+            if ((!frontLeftCollider.isGrounded && !frontRightCollider.isGrounded) ||
+                (!rearLeftCollider.isGrounded && !rearRightCollider.isGrounded)) return 0f;
+
             var axleSeparation = frontLeftCollider.transform.position - rearLeftCollider.transform.position;
-            var wheelbase = Mathf.Max(1.5f, Vector3.Dot(axleSeparation, transform.forward));
-            var targetYaw = forwardSpeed * Mathf.Tan(steerAngle * Mathf.Deg2Rad) / wheelbase;
+            var wheelbase = Vector3.Dot(axleSeparation, transform.forward);
             var actualYaw = Vector3.Dot(_body.angularVelocity, transform.up);
-            var correction = Mathf.Clamp((targetYaw - actualYaw) * 3.6f, -2.4f, 2.4f);
-            var assistance = 1f - Mathf.InverseLerp(22f, 54f, SpeedKmh);
+            var correction = SteeringResponse.YawAcceleration(CurrentSteer, input, steerAngle,
+                forwardSpeed, wheelbase, actualYaw);
+            var assistance = Mathf.Clamp01((Time.fixedTime - _steeringResumeAt) / .25f);
             _body.AddTorque(transform.up * (correction * assistance), ForceMode.Acceleration);
+            // Extra sideways grip catches a slide fastest on release.
+            return assistance * Mathf.Lerp(.5f, .2f, Mathf.Abs(input));
         }
 
         public bool StuntFlight { get; set; }
-        private Vector3 _approach;
+        private Vector3 _approach, _impactOrigin, _incomingPosition;
+        private Quaternion _incomingRotation;
         private float _steadyUntil;
 
         internal void RememberStraightApproach()
         {
             if (Mathf.Abs(CurrentSteer) > .05f || Time.fixedTime < _steadyUntil) return;
-            _approach = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
-            _steadyUntil = Time.fixedTime + 1.45f;
+            _approach = Vector3.ProjectOnPlane(_incomingRotation * Vector3.forward, Vector3.up).normalized;
+            _impactOrigin = _incomingPosition;
+            _steadyUntil = Time.fixedTime + 1.85f;
         }
 
         // Dampen the steering kick of a square-on hit. A turn, lift or brake
@@ -328,23 +354,31 @@ namespace CarCrash
                 _steadyUntil = 0f;
                 return;
             }
-            var angle = Vector3.SignedAngle(Vector3.ProjectOnPlane(transform.forward, Vector3.up), _approach, Vector3.up);
+            var angle = Vector3.SignedAngle(Vector3.ProjectOnPlane(_body.rotation * Vector3.forward, Vector3.up), _approach, Vector3.up);
             if (Mathf.Abs(angle) > 24f)
             {
                 _steadyUntil = 0f;
                 return;
             }
+            // Tyres settle the lateral impulse separately from yaw. Damping yaw
+            // alone can leave a straight car sliding toward the next kerb.
+            var right = Vector3.Cross(Vector3.up, _approach);
+            var slip = Vector3.Dot(_body.linearVelocity, right);
+            var drift = Vector3.Dot(_body.position - _impactOrigin, right);
+            var grip = Mathf.Clamp(-8f * slip - 5f * drift, -12f, 12f);
+            _body.AddForce(right * grip, ForceMode.Acceleration);
             var spin = _body.angularVelocity;
-            var correction = Mathf.Clamp(angle * Mathf.Deg2Rad * 5f, -.55f, .55f);
-            spin.y = Mathf.Lerp(spin.y, correction, 1f - Mathf.Exp(-16f * Time.fixedDeltaTime));
+            var correction = Mathf.Clamp(angle * Mathf.Deg2Rad * 7f, -.65f, .65f);
+            spin.y = Mathf.Lerp(spin.y, correction, 1f - Mathf.Exp(-23f * Time.fixedDeltaTime));
             _body.angularVelocity = spin;
         }
 
-        private void ApplyStability(float speedLimit)
+        private void ApplyStability(float speedLimit, float steeringGrip)
         {
             if (StuntFlight) return;
             var localVelocity = transform.InverseTransformDirection(_body.linearVelocity);
-            localVelocity.x = Mathf.MoveTowards(localVelocity.x, 0f, lateralDamping * Time.fixedDeltaTime * Mathf.Max(1f, SpeedKmh / 35f));
+            var grip = lateralDamping * (1f + steeringGrip) * Mathf.Max(1f, SpeedKmh / 35f);
+            localVelocity.x = Mathf.MoveTowards(localVelocity.x, 0f, grip * Time.fixedDeltaTime);
             _body.linearVelocity = transform.TransformDirection(localVelocity);
 
             var upright = Vector3.Cross(transform.up, Vector3.up);

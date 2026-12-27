@@ -214,7 +214,8 @@ namespace CarCrash
                 {
                     GaragePart.Engine => $"{ride.topSpeed:0} → {next.topSpeed:0} km/h    ·    Accel. {ride.acceleration:0.0} → {next.acceleration:0.0}",
                     GaragePart.Handling => $"Steering angle    {ride.steering:0}° → {next.steering:0}°",
-                    _ => $"Impact resistance    {ride.impactResistance * 100:0} → {next.impactResistance * 100:0}"
+                    _ => cost > 0 ? $"Damage blocked    {ride.DamageReduction:P0} → {next.DamageReduction:P0}" :
+                        $"Blocks {ride.DamageReduction:P0} of impact damage"
                 });
             }
         }

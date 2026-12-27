@@ -9,7 +9,7 @@ namespace CarCrash
         private GameObject _settings;
         private Button _motionSetting, _centerSetting, _demoSetting;
         private Text _weatherState, _motionState, _steeringState, _effectsState, _demoState, _settingsHint;
-        private RacingHudGraphic _tiltDot, _settingsTiltDot;
+        private RacingHudGraphic _steeringDot, _settingsTiltDot;
         private readonly (Graphic tile, Text label, Graphic icon)[] _lightingOptions = new (Graphic, Text, Graphic)[3];
 #if !UNITY_IOS || UNITY_EDITOR
         private Text _musicState;
@@ -56,13 +56,7 @@ namespace CarCrash
             {
                 // Preview the same neutral mark and tilt range before driving.
                 var span = Mathf.Min(width * .32f, 124f);
-                _settingsTiltDot = TiltTrack(panel.transform, width - pad - span, 31f, span);
-                var left = (RectTransform)_left.transform;
-                var right = (RectTransform)_right.transform;
-                var begin = left.anchoredPosition.x + 13f;
-                var end = right.anchoredPosition.x + right.sizeDelta.x - 13f;
-                _tiltDot = TiltTrack(_controls.transform, begin, -left.anchoredPosition.y + left.sizeDelta.y - 10f, end - begin);
-                RefreshTiltFeedback();
+                _settingsTiltDot = SteeringTrack(panel.transform, width - pad - span, 31f, span);
             }
             var optionsRoot = panel.transform;
             var optionsY = header;
@@ -154,29 +148,30 @@ namespace CarCrash
                 () => ShowSettings(false), Primary, Ink);
         }
 
-        private RacingHudGraphic TiltTrack(Transform parent, float x, float y, float width)
+        private RacingHudGraphic SteeringTrack(Transform parent, float x, float y, float width)
         {
-            var track = Solid(parent, "Tilt range", x, y - 1f, width, 2f, new Color(.72f, .87f, .85f, .38f));
+            var track = Solid(parent, "Steering range", x, y - 1f, width, 2f, new Color(.72f, .87f, .85f, .38f));
             Solid(track, "Neutral", width * .5f - 1, -4, 2, 10, White);
-            var dot = Shape(track, "Tilt input", width * .5f - 5, -4, 10, 10, RacingHudGraphic.Shape.Circle, Accent);
+            var dot = Shape(track, "Steering input", width * .5f - 5, -4, 10, 10, RacingHudGraphic.Shape.Circle, Accent);
             dot.strokeWidth = 1f;
             dot.borderColor = Ink;
             return dot;
         }
 
-        internal void RefreshTiltFeedback()
+        internal void RefreshSteeringFeedback()
         {
-            if (_tiltDot == null) return;
-            var enabled = _session.MotionSteeringEnabled;
-            var dot = SettingsVisible ? _settingsTiltDot : _tiltDot;
+            var preview = SettingsVisible;
+            var dot = preview ? _settingsTiltDot : _steeringDot;
+            if (dot == null) return;
             var track = (RectTransform)dot.transform.parent;
-            if (track.gameObject.activeSelf != enabled) track.gameObject.SetActive(enabled);
-            if (!enabled || !track.gameObject.activeInHierarchy) return;
-            var tilt = _session.MotionValue;
+            if (preview && track.gameObject.activeSelf != _session.MotionSteeringEnabled)
+                track.gameObject.SetActive(_session.MotionSteeringEnabled);
+            if (!track.gameObject.activeInHierarchy) return;
+            var steer = preview ? _session.MotionValue : _session.vehicle.CurrentSteer;
             var travel = track.sizeDelta.x - 10f;
-            dot.rectTransform.anchoredPosition = new Vector2((1f + tilt) * travel * .5f, 4f);
+            dot.rectTransform.anchoredPosition = new Vector2((1f + steer) * travel * .5f, 4f);
             dot.color = _session.MotionSteeringCalibrating || _session.MotionSignalLost ? CoastalHudTheme.Amber :
-                Mathf.Abs(tilt) < .001f ? Accent : White;
+                Mathf.Abs(steer) < .001f ? Accent : White;
         }
 
         private void BuildLightingOptions(Transform parent, float x, float y, float width, float height)

@@ -47,8 +47,11 @@ namespace CarCrash
         private void Start()
         {
             foreach(var traffic in FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))
-                _trafficBodies.Add((traffic.GetComponent<Collider>(),traffic.GetComponentsInChildren<Renderer>(true)));
+                RegisterTraffic(traffic);
         }
+
+        internal void RegisterTraffic(MovingTrafficObstacle traffic) =>
+            _trafficBodies.Add((traffic.GetComponent<Collider>(), traffic.GetComponentsInChildren<Renderer>(true)));
 
         private void OnPreCull()
         {
@@ -177,8 +180,13 @@ namespace CarCrash
             if (chase)
             {
                 // Reserve room beneath the rear wheels for touch controls.
-                localOffset.z -= 1.12f;
-                localOffset.y += .27f;
+                // At cruising speed the wider frame leaves room for the skyline.
+                // Pull back on narrow screens, large vehicles and fast approaches.
+                float wide = Mathf.InverseLerp(1.28f, 1.68f, _camera.aspect);
+                float close = wide * (1f - Mathf.SmoothStep(0f, 1f, speed)) *
+                    (1f - Mathf.InverseLerp(1.5f, 2.4f, size.y));
+                localOffset.z -= 1.12f - .53f * close;
+                localOffset.y += .27f - .32f * close;
             }
             if (_camera.aspect < 1.4f && View != DrivingView.Bonnet)
             {

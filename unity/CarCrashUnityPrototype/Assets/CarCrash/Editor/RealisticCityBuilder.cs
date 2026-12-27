@@ -677,7 +677,7 @@ namespace CarCrashEditor
             for(var z=-350f;z<620;z+=37)
             {
                 Palm(new Vector3(307,.14f,z),0);
-                Box("Coast parking stripe",new Vector3(299,.022f,z+9),new Vector3(8,.015f,.12f),_white);
+                Box("Coast parking stripe",new Vector3(304,.022f,z+9),new Vector3(2.5f,.015f,.12f),_white);
             }
             Plane("Marina forecourt",new Vector3(296,.017f,555),25,76,_concrete,true);
             Plane("Marina water basin",new Vector3(354,-.045f,566),88,145,water);

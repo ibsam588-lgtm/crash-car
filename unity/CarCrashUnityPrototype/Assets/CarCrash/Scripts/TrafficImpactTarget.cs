@@ -10,6 +10,7 @@ namespace CarCrash
         public float minimumImpactKmh = 16f;
 
         public bool IsReleased => _mover != null && _mover.IsReleased;
+        public bool IsPatrol => _mover != null && _mover.IsPatrol;
         public int ChainDepth => _mover != null ? _mover.ChainDepth : 0;
 
         private MovingTrafficObstacle _mover;

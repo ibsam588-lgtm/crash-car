@@ -29,6 +29,17 @@ namespace CarCrash
             Hud.RefreshBriefing();
         }
 
+        private void RefreshDailyCourse()
+        {
+            if (!DailyTrial || IsDuel || InCareer) return;
+            var today = DateTime.UtcNow;
+            var key = TimeTrialCareer.DayKey(today);
+            if (_dailyTrialDay == key) return;
+            _dailyTrialDay = key;
+            _dailyTrialIndex = TimeTrialCareer.DailyLevel(today);
+            Hud.RefreshBriefing();
+        }
+
         private void ChangeTrial(int direction)
         {
             if (DailyTrial) _dailyTrialDay = null;

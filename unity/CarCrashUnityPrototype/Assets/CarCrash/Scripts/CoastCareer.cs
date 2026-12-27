@@ -11,6 +11,7 @@ namespace CarCrash
         public readonly string Title;
         public bool Trial => Goal is CoastGoal.Sprint or CoastGoal.Podium;
         public bool Course => Trial || Goal is CoastGoal.Targets or CoastGoal.Score;
+        public int JumpSpeed => Mathf.Max(35, 5 * Mathf.CeilToInt(Target * .5f));
         public int Reward => 300 + 100 * (Index / 10) + (Index % 10 == 9 ? 200 : 0);
         public string Mode => Trial ? "Street race" : Course ? "Impact Run" : "Free Drive";
         public string Objective => Goal switch
@@ -39,7 +40,7 @@ namespace CarCrash
             var score = game.scoring;
             return Goal switch
             {
-                CoastGoal.Visit => Vector3.Distance(game.vehicle.transform.position, CityRoadNetwork.Places[Route].position) < 23 ? 1 : 0,
+                CoastGoal.Visit => CityRoadNetwork.Arrived(game.vehicle.transform.position, Route) ? 1 : 0,
                 CoastGoal.Speed => (int)game.PeakSpeed,
                 CoastGoal.Hits => score.Hits,
                 CoastGoal.Points => score.Score,

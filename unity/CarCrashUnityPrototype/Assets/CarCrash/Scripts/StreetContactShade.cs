@@ -29,7 +29,12 @@ namespace CarCrash
             _people = Object.FindObjectsByType<CityPedestrian>(FindObjectsSortMode.None);
             _dogs = Object.FindObjectsByType<CityLeashedDog>(FindObjectsSortMode.None);
             foreach (var car in Object.FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))
-                if (car.TryGetComponent<BoxCollider>(out var hull)) _traffic.Add((car,hull.size,hull.center));
+                RegisterTraffic(car);
+        }
+
+        internal void RegisterTraffic(MovingTrafficObstacle car)
+        {
+            if (car.TryGetComponent<BoxCollider>(out var hull)) _traffic.Add((car, hull.size, hull.center));
         }
 
         private float Proximity(Vector3 point)
@@ -69,7 +74,12 @@ namespace CarCrash
                 var fade = Proximity(pos);
                 if (fade <= 0 || Mathf.Abs(pos.y-.15f) > .04f) continue;
                 pos.y = .157f;
-                Patch(pos,t.right*.41f,t.forward*.61f,fade*.34f);
+                Patch(pos,t.right*.41f,t.forward*.61f,fade*.26f);
+                if ((_eye - pos).sqrMagnitude < 25f * 25f)
+                {
+                    Shoe(p.LeftFoot, t, fade);
+                    Shoe(p.RightFoot, t, fade);
+                }
             }
             foreach (var dog in _dogs)
             {
@@ -89,6 +99,16 @@ namespace CarCrash
             var draw = new RenderParams(_surface) { shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false, lightProbeUsage = LightProbeUsage.Off };
             Graphics.RenderMesh(draw,_mesh,0,Matrix4x4.identity);
+        }
+
+        private void Shoe(Transform foot, Transform person, float fade)
+        {
+            if (foot == null) return;
+            var sole = foot.position + person.forward * .052f;
+            var contact = Mathf.InverseLerp(.35f, .23f, sole.y);
+            if (contact <= 0f) return;
+            sole.y = .157f;
+            Patch(sole, person.right * .12f, person.forward * .215f, fade * contact * .62f);
         }
 
         private void Patch(Vector3 pos, Vector3 x, Vector3 z, float density)

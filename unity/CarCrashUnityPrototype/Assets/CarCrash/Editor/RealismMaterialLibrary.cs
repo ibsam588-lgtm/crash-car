@@ -111,8 +111,9 @@ namespace CarCrashEditor
         public static Material WorldSurface(string name,string source,Color tint,float tilesPerMetre,float normal,float smooth,float weathering=.4f)
         {
             var material=Surface(name,source,tint,Vector2.one,normal,smooth);
-            material.shader=Shader.Find("CarCrash/CitySurface");
+            material.shader=Shader.Find(source=="leafy_grass" ? "CarCrash/CityTurf" : "CarCrash/CitySurface");
             material.SetFloat("_WorldScale",tilesPerMetre);material.SetFloat("_Weathering",weathering);
+            if (material.HasProperty("_RoadFinish")) material.SetFloat("_RoadFinish", source == "asphalt_02" ? 1 : 0);
             return material;
         }
 

@@ -50,7 +50,8 @@ namespace CarCrash
 
         public static string Format(float time)
         {
-            var hundredths = Mathf.FloorToInt(time * 100f);
+            // Do not display a gold time for a lap that missed it by a fraction.
+            var hundredths = Mathf.CeilToInt(time * 100f);
             return $"{hundredths / 6000:00}:{hundredths / 100 % 60:00}.{hundredths % 100:00}";
         }
     }

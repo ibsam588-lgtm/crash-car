@@ -56,7 +56,7 @@ Shader "CarCrash/ArchitecturalGlass"
             o.Smoothness=_Glossiness;
             // The city builder assigns lit apartments and storefronts brighter room materials.
             half lamps = _ElysianWindowLights * smoothstep(.12h,.45h,_RoomLight);
-            half3 lampTint = lerp(half3(3.4,1.65,.54), half3(1.25,.75,.4), _Shopfront);
+            half3 lampTint = lerp(half3(4.25,2.22,.84), half3(1.49,.81,.39), _Shopfront);
             o.Emission=interior*(_RoomLight+lampTint*lamps);
             o.Occlusion=.74;
             o.Alpha=1;

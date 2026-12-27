@@ -27,7 +27,7 @@ Shader "CarCrash/AutomotivePaint"
         fixed4 _Color;
         float4 _ImpactMark,_LiveryOrigin,_LiverySide;
         half _Glossiness,_Metallic,_BumpScale,_OcclusionStrength,_BodyWear;
-        struct Input { float2 uv_MainTex; float2 uv_BumpMap; float3 worldPos; };
+        struct Input { float2 uv_MainTex; float2 uv_BumpMap; float3 worldPos; float3 viewDir; };
         void surf(Input IN,inout SurfaceOutputStandardSpecular o)
         {
             half3 normal=UnpackScaleNormal(tex2D(_BumpMap,IN.uv_BumpMap),_BumpScale);
@@ -79,9 +79,15 @@ Shader "CarCrash/AutomotivePaint"
             // Neutral dielectric highlights keep the pigment beneath the coat
             // distinct from bare coloured metal. StandardSpecular supplies the
             // per-pixel Fresnel and energy-conserving light response.
-            o.Albedo=pigment*.92;
-            o.Specular=lerp(half3(.04,.04,.04),half3(.10,.10,.10),_Metallic);
-            o.Smoothness=saturate(_Glossiness - _BodyWear * .19 - abrasion * .47);
+            // Layer the flake colour under a neutral, glossy clear coat. The
+            // angle-dependent base keeps sculpted body edges legible in shadow.
+            half facing = saturate(dot(normal,normalize(IN.viewDir)));
+            half edgeCoat = (1-facing)*(1-facing);
+            half gloss = (1-abrasion)*(1-_BodyWear*.65h);
+            o.Albedo=pigment * lerp(.87h, .48h, edgeCoat*gloss);
+            o.Specular=lerp(half3(.044,.044,.044),half3(.14,.14,.14),_Metallic)
+                + pigment * (.036h * gloss);
+            o.Smoothness=saturate(_Glossiness + .072h * gloss - _BodyWear * .19 - abrasion * .47);
             o.Normal=normal;
             o.Occlusion=lerp(1,tex2D(_OcclusionMap,IN.uv_MainTex).g,_OcclusionStrength);
             o.Alpha=1;

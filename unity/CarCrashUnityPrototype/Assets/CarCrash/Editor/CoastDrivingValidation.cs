@@ -31,7 +31,7 @@ namespace CarCrashEditor
         private static Vector3 _origin, _forward;
         private static int _startHits, _startDamage, _chainDamage;
         private static float _lateral;
-        private static bool _turned;
+        private static bool _turned, _passStaged, _overlapChecked;
         private static int _sceneHandle;
 
         [Serializable] private sealed class Report
@@ -213,8 +213,8 @@ namespace CarCrashEditor
                         if (Time.time - _since < .2f) return;
                         Result.wanted = _game.Competition.WantedLevel;
                         var patrol = GameObject.Find("Patrol 1");
-                        Check(Result.wanted == 3 && patrol != null && GameObject.Find("Patrol 2") != null,
-                            "Five prop smashes escalate to two police cars");
+                        Check(Result.wanted == 3 && patrol != null && GameObject.Find("Patrol 2") != null &&
+                            GameObject.Find("Patrol 3") != null, "Five prop smashes bring three police cars at wanted level three");
                         if (patrol != null) _patrolStart = patrol.transform.position;
                         _step++;
                         break;
@@ -332,12 +332,51 @@ namespace CarCrashEditor
                         Result.rivalTravel = race.RivalDistance(0);
                         Check(race.FieldSize == 4 && Result.rivalTravel > 10 && race.RivalDistance(1) > 8 &&
                             race.RivalDistance(2) > 5 && race.Position == 4, "Three AI rivals move ahead of the parked player");
+                        int leaders = 0, rivals = 0;
+                        for (int i = 0; i < 3; ++i)
+                            if (race.TryGetRival(i, out var target, out var leader) && target != null)
+                            {
+                                rivals++;
+                                if (leader) leaders++;
+                            }
+                        Check(rivals == 3 && leaders == 1, "Three trackable opponents and one race leader");
+                        CheckRivalMarkers("Live city minimap");
+                        _game.ToggleMap();
+                        CheckRivalMarkers("Course live route");
+                        _game.CloseMap();
                         Capture("rivals");
-                        _since = Time.time;
+                        // Let the race clock account for GPU readback and PNG
+                        // encoding before positioning the player for the pass.
+                        _since = _game.ElapsedSeconds;
                         _step++;
                         break;
                     case 10:
-                        if (Time.time - _since < .5f) return;
+                        if (_game.ElapsedSeconds <= _since) return;
+                        if (!_passStaged)
+                        {
+                            var lead = GameObject.Find("Rival Jax").transform;
+                            Check(lead.TryGetComponent<RivalGhost>(out var ghost) && !ghost.Active,
+                                "Rivals look solid when their racing lines are clear");
+                            // Stage a close pass on the first straight. Use the
+                            // same unscaled race clock as StreetCompetition.Race.
+                            _game.vehicle.RecoverAt(lead.position + lead.forward * 2f + lead.right * 1.1f + Vector3.up * .1f, lead.rotation);
+                            _since = _game.ElapsedSeconds;
+                            _passStaged = true;
+                            return;
+                        }
+                        if (_game.ElapsedSeconds - _since < .12f) return;
+                        if (!_overlapChecked)
+                        {
+                            var passing = GameObject.Find("Rival Jax").GetComponent<RivalGhost>();
+                            Check(passing.Active && UsesGhostShader(passing),
+                                "A close pass uses the non-contact ghost shader");
+                            Capture("close-pass");
+                            _overlapChecked = true;
+                        }
+                        if (_game.ElapsedSeconds - _since < .7f) return;
+                        var clear = GameObject.Find("Rival Jax").GetComponent<RivalGhost>();
+                        Check(!clear.Active && !UsesGhostShader(clear) && _game.scoring.Hits == 0,
+                            "After an overtake the rival restores its original materials without scoring a crash");
                         Complete();
                         break;
                 }
@@ -347,6 +386,47 @@ namespace CarCrashEditor
                 Failed.Add($"Stage {_step} / {error}");
                 Complete();
             }
+        }
+
+        private static void CheckRivalMarkers(string name)
+        {
+            var graphic = GameObject.Find(name)?.GetComponent<RacingHudGraphic>();
+            Check(graphic != null && graphic.competition == _game.Competition, name + " tracks the live race");
+            if (graphic == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+            Canvas.ForceUpdateCanvases();
+            var mesh = graphic.canvasRenderer.GetMesh();
+            if (mesh == null) { Check(false, name + " has a rendered mesh"); return; }
+            // Each livery contributes a colored arrow. Check actual UI vertices,
+            // so missing markers or three arrows drawn on top of each other fail.
+            var colors = mesh.colors32;
+            var vertices = mesh.vertices;
+            var centers = new Vector2[3];
+            var counts = new int[3];
+            for (int i = 0; i < colors.Length; )
+            {
+                // Ignore larger same-colored runs such as the amber finish disc.
+                int first = i;
+                var c = colors[i++];
+                while (i < colors.Length && colors[i].Equals(c)) i++;
+                if (i - first != 3) continue;
+                int slot = c.b > 230 && c.r < 100 ? 1 :
+                    c.r > 220 && c.b < 135 ? (c.g < 135 ? 0 : 2) : -1;
+                if (slot < 0) continue;
+                centers[slot] = (Vector2)(vertices[first] + vertices[first+1] + vertices[first+2]) / 3f;
+                counts[slot]++;
+            }
+            Check(Array.TrueForAll(counts, count => count == 1) &&
+                Vector2.Distance(centers[0], centers[1]) > 9f && Vector2.Distance(centers[0], centers[2]) > 9f &&
+                Vector2.Distance(centers[1], centers[2]) > 9f,
+                name + " renders all three separate rival arrows (" + string.Join(",",counts) + ")");
+        }
+
+        private static bool UsesGhostShader(RivalGhost car)
+        {
+            foreach (var renderer in car.GetComponentsInChildren<Renderer>())
+                foreach (var material in renderer.sharedMaterials)
+                    if (material != null && material.shader.name == "CarCrash/RivalGhost") return true;
+            return false;
         }
 
         private static void Complete()

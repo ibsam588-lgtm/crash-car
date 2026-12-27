@@ -31,6 +31,8 @@ namespace CarCrash
         private readonly float[] _lampDistances = new float[StreetLightCount];
         private readonly List<BreakableCityProp> _streetFixtures = new();
         private float _nextStreetLightUpdate;
+        private CityLampBloom _lampBloom;
+        private bool _lampsOn;
 
         public static void SetNightEnabled(bool enabled) => SetTimeOfDay(enabled ? TimeOfDay.Night : TimeOfDay.Day);
 
@@ -53,9 +55,11 @@ namespace CarCrash
             {
                 if (_coastalSky == null) _coastalSky = new Material(daylight) { name = "Elysian daylight" };
                 _coastalSky.SetTexture("_MainTex", _daySky.GetTexture("_MainTex"));
+                _coastalSky.SetTexture("_CloudNoise", CoastalClouds());
                 _coastalSky.SetVector("_SunDirection", RenderSettings.sun != null ?
                     -RenderSettings.sun.transform.forward : Vector3.up);
             }
+            Shader.SetGlobalTexture("_ElysianWaveNoise", CoastalClouds());
             _dayFog = RenderSettings.fogColor;
             _dayDensity = RenderSettings.fogDensity;
             _dayReflection = RenderSettings.reflectionIntensity;
@@ -84,12 +88,9 @@ namespace CarCrash
             Apply(CurrentTime);
         }
 
-        private Material SunsetSky()
+        private Texture2D CoastalClouds()
         {
-            if (_sunsetSky != null) return _sunsetSky;
-            var shader = Resources.Load<Shader>("ElysianSunsetSky");
-            if (shader == null || !shader.isSupported) return _daySky;
-
+            if (_cloudNoise != null) return _cloudNoise;
             // One small, repeatable mip chain for the cloud layers. Keep gameplay RNG independent.
             const int side = 64;
             var noise = new System.Random(8821);
@@ -102,8 +103,17 @@ namespace CarCrash
             };
             _cloudNoise.SetPixels32(pixels);
             _cloudNoise.Apply(true, true);
+            return _cloudNoise;
+        }
+
+        private Material SunsetSky()
+        {
+            if (_sunsetSky != null) return _sunsetSky;
+            var shader = Resources.Load<Shader>("ElysianSunsetSky");
+            if (shader == null || !shader.isSupported) return _daySky;
+
             _sunsetSky = new Material(shader) { name = "Elysian sunset sky" };
-            _sunsetSky.SetTexture("_CloudNoise", _cloudNoise);
+            _sunsetSky.SetTexture("_CloudNoise", CoastalClouds());
             _sunsetSky.SetVector("_SunDirection", SunsetRotation * Vector3.back);
             return _sunsetSky;
         }
@@ -145,6 +155,11 @@ namespace CarCrash
 
         private void LateUpdate()
         {
+            if (_lampsOn && _vehicle != null)
+            {
+                _lampBloom ??= new CityLampBloom();
+                _lampBloom.Draw(_vehicle.transform.position, _streetFixtures);
+            }
             if (_headlights[0] == null || !_headlights[0].enabled) return;
             PositionHeadlights();
             if (Time.unscaledTime < _nextStreetLightUpdate) return;
@@ -228,14 +243,16 @@ namespace CarCrash
         {
             var night = time == TimeOfDay.Night;
             var sunset = time == TimeOfDay.Sunset;
+            _lampsOn = sunset || night;
             RenderSettings.ambientMode = AmbientMode.Custom;
             RenderSettings.ambientProbe = sunset ? _sunsetAmbient : night ? _nightAmbient : _dayAmbient;
             RenderSettings.skybox = sunset ? SunsetSky() : night && _nightSky != null ?
                 _nightSky : (_coastalSky != null ? _coastalSky : _daySky);
-            RenderSettings.fogColor = sunset ? new Color(.79f, .56f, .49f) : night ? new Color(.128f, .174f, .252f) : _dayFog;
-            RenderSettings.fogDensity = sunset ? .0042f : night ? .0037f : _dayDensity;
+            RenderSettings.fogColor = sunset ? new Color(.79f, .56f, .49f) : night ? new Color(.094f, .166f, .265f) : Color.Lerp(_dayFog, new Color(.36f, .56f, .76f), .64f);
+            RenderSettings.fogDensity = sunset ? .0037f : night ? .0037f : _dayDensity * .91f;
             RenderSettings.reflectionIntensity = _dayReflection * (sunset ? .84f : night ? .57f : 1f);
             Shader.SetGlobalFloat("_ElysianWindowLights", sunset ? .55f : night ? 1f : 0f);
+            Shader.SetGlobalColor("_ElysianShopGlow", night ? new Color(1f,.46f,.16f) : new Color(.95f,.39f,.14f));
             foreach (var state in _dayLights)
             {
                 if (state.light == null) continue;
@@ -266,12 +283,14 @@ namespace CarCrash
             {
                 Apply(TimeOfDay.Day);
                 RenderSettings.skybox = _daySky;
+                Shader.SetGlobalTexture("_ElysianWaveNoise", null);
                 _active = null;
             }
         }
 
         private void OnDestroy()
         {
+            _lampBloom?.Dispose();
             if (_coastalSky != null) Destroy(_coastalSky);
             if (_nightSky != null) Destroy(_nightSky);
             if (_sunsetSky != null) Destroy(_sunsetSky);

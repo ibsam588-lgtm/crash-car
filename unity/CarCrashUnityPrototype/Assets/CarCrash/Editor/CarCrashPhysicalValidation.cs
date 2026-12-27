@@ -42,7 +42,7 @@ namespace CarCrashEditor
         {
             public bool passed;
             public float leftDegrees, rightDegrees, leftTravel, rightTravel;
-            public float reverseTravel;
+            public float reverseTravel, brakeTravel, speedBeforeSlide, speedAfterSlide;
             public int pedestrians, contactChecks;
             public int groundedWheels;
             public string[] checks, failures;
@@ -112,10 +112,54 @@ namespace CarCrashEditor
                             "Each of the three human rigs has its own idle, jog and run motion. Verified pairs: " + verifiedGaits.Count);
                         _session.SendMessage("OnApplicationFocus", true);
                         _session.StartFreeDrive();
+                        _start = _session.vehicle.transform.position;
+                        _forward = _session.vehicle.transform.forward;
+                        Hold("Accelerator pedal", true, 41);
+                        Check(_session.Hud.GasHeld && Time.timeScale == 0f,
+                            "Gas accepts touch during the countdown while physics is paused");
+                        _session.SendMessage("OnApplicationFocus", false);
+                        Check(!_session.Hud.GasHeld, "Losing focus clears pre-launch input");
+                        _session.SendMessage("OnApplicationFocus", true);
+                        Hold("Accelerator pedal", true, 41);
                         _stage = 1;
                         break;
                     case 1:
                         if (_session.Phase != CarCrashHudInput.RunPhase.Driving) return;
+                        Check(_session.Hud.GasHeld && Vector3.Distance(_session.vehicle.transform.position, _start) < .05f,
+                            "A held countdown press survives Go without launching early");
+                        _nextAt = Time.fixedTimeAsDouble + 1.0;
+                        _stage = 101;
+                        break;
+                    case 101:
+                        Result.speedBeforeSlide = _session.vehicle.ForwardSpeedKmh;
+                        Check(Result.speedBeforeSlide > 5f && _session.vehicle.CurrentThrottle > .9f,
+                            "The countdown press launches the car without a second tap");
+                        SlidePedal("Accelerator pedal", "Brake pedal", 41);
+                        Check(!_session.Hud.GasHeld && _session.Hud.BrakeHeld && !_session.Hud.ReverseHeld,
+                            "Sliding Gas to Brake transfers the same finger and releases Gas");
+                        _nextAt = Time.fixedTimeAsDouble + .5;
+                        _stage = 102;
+                        break;
+                    case 102:
+                        Result.speedAfterSlide = _session.vehicle.ForwardSpeedKmh;
+                        Check(_session.vehicle.CurrentBrake > .9f && _session.vehicle.CurrentThrottle == 0f &&
+                            Result.speedAfterSlide < Result.speedBeforeSlide - 2f,
+                            "Sliding to Brake slows the moving car and cuts motor torque");
+                        Hold("Accelerator pedal", true, 42);
+                        Hold("Accelerator pedal", false, 41);
+                        Check(_session.Hud.GasHeld && !_session.Hud.BrakeHeld,
+                            "Lifting a transferred press releases Brake and preserves the second gas finger");
+                        SlidePedal("Accelerator pedal", "Reverse pedal", 42);
+                        Check(!_session.Hud.GasHeld && !_session.Hud.BrakeHeld && _session.Hud.ReverseHeld,
+                            "A drag ending on Rev selects only Rev");
+                        SlidePedal("Accelerator pedal", "Accelerator pedal", 42);
+                        Check(_session.Hud.GasHeld && !_session.Hud.ReverseHeld,
+                            "A thumb can slide back to its original pedal");
+                        SlidePedal("Accelerator pedal", "Steer left", 42);
+                        Check(!_session.Hud.GasHeld && !_session.Hud.BrakeHeld && !_session.Hud.ReverseHeld &&
+                            !_session.Hud.TouchSteering.HasValue, "Leaving the pedal row cancels drive without grabbing steering");
+                        Hold("Accelerator pedal", false, 42);
+                        _session.vehicle.RecoverAt(_start, Quaternion.LookRotation(_forward));
                         _nextAt = Time.fixedTimeAsDouble + 0.5;
                         _stage = 2;
                         break;
@@ -177,9 +221,26 @@ namespace CarCrashEditor
                         _stage = 7;
                         break;
                     case 7:
+                        Result.brakeTravel = _session.vehicle.transform.position.z - _start.z;
+                        Check(!_session.vehicle.Reversing && Mathf.Abs(Result.brakeTravel) < .15f &&
+                            Mathf.Abs(_session.vehicle.ForwardSpeedKmh) < .5f && _session.vehicle.CurrentBrake > .9f &&
+                            _session.vehicle.CurrentThrottle == 0f, "Holding Brake at rest for two seconds holds the stop");
+                        Hold("Reverse pedal", true, 7);
+                        _nextAt = Time.fixedTimeAsDouble + .35;
+                        _stage = 103;
+                        break;
+                    case 103:
+                        Check(_session.vehicle.CurrentBrake > .9f && _session.vehicle.CurrentThrottle == 0f &&
+                            Mathf.Abs(_session.vehicle.ForwardSpeedKmh) < .5f, "Brake wins simultaneous Brake and Rev touches");
+                        Hold("Brake pedal", false, 5);
+                        _start = _session.vehicle.transform.position;
+                        _nextAt = Time.fixedTimeAsDouble + 1.65;
+                        _stage = 104;
+                        break;
+                    case 104:
                         Result.reverseTravel = _session.vehicle.transform.position.z - _start.z;
                         Check(_session.vehicle.Reversing && _session.vehicle.ForwardSpeedKmh < -2f && Result.reverseTravel < -0.6f,
-                            "Holding the brake at rest reverses the car out of a blocked position; speed=" + _session.vehicle.ForwardSpeedKmh +
+                            "The dedicated Rev pedal reverses out of a blocked position, speed=" + _session.vehicle.ForwardSpeedKmh +
                             " throttle=" + _session.vehicle.CurrentThrottle + " brake=" + _session.vehicle.CurrentBrake);
                         Check(Vector3.SignedAngle(Vector3.forward, _session.vehicle.transform.forward, Vector3.up) > 8f,
                             "Steering also changes the heading while reversing; heading=" + Vector3.SignedAngle(Vector3.forward, _session.vehicle.transform.forward, Vector3.up));
@@ -418,6 +479,19 @@ namespace CarCrashEditor
             _probe.Target = target;
             _probe.Contacted = false;
             body.linearVelocity = direction * (speedKmh / 3.6f);
+        }
+
+        private static void SlidePedal(string from, string to, int id)
+        {
+            var original = GameObject.Find(from);
+            var target = (RectTransform)GameObject.Find(to).transform;
+            var pointer = new PointerEventData(EventSystem.current)
+            {
+                pointerId = id,
+                position = RectTransformUtility.WorldToScreenPoint(null, target.TransformPoint(target.rect.center))
+            };
+            ExecuteEvents.Execute(original, pointer, ExecuteEvents.pointerExitHandler);
+            ExecuteEvents.Execute(original, pointer, ExecuteEvents.dragHandler);
         }
 
         private static void Hold(string name, bool down, int id)

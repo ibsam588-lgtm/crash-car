@@ -79,6 +79,7 @@ Material:
     - _SrcBlend: 1
     - _UVSec: 0
     - _VertexTint: 0
+    - _RoadFinish: 1
     - _Weathering: 0.75
     - _WorldScale: 0.31
     - _ZWrite: 1

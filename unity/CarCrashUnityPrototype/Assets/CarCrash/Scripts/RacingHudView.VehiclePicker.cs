@@ -127,7 +127,7 @@ namespace CarCrash
             const float gap = 12f;
             var cardWidth = (width - 3 * gap) / 4;
             var labels = new[] { "Speed", "Acceleration", "Steering", "Armor" };
-            var captions = new[] { "km/h", "Accel.", "Steering", "Armor" };
+            var captions = new[] { "km/h", "Accel. m/s²", "Steering", "Armor" };
             for (var i = 0; i < labels.Length; i++)
             {
                 var card = Rect(root, labels[i] + " gauge", x + i * (cardWidth + gap), y, cardWidth, 58);
@@ -215,7 +215,7 @@ namespace CarCrash
                 mark.symbol = RacingHudGraphic.Symbol.Lock;
                 _goldLock = mark.gameObject;
             }
-            _goldHint = FitLine(Label(root, "Gold medal unlock", paintX, y + 18f, x + width - paintX, 20, 12, Muted), 10).gameObject;
+            _goldHint = FitLine(Label(root, "Quick play\nImpact Run gold", paintX, y + 17f, x + width - paintX, 28, 12, Muted), 10).gameObject;
         }
 
         private void SelectGarageShelf(int index)
@@ -258,7 +258,7 @@ namespace CarCrash
             SetGarageGauge(0, ride == null ? "—" : $"{ride.topSpeed:0}", (ride?.topSpeed ?? 0f) / 320f, _compareAgainst?.topSpeed / 320f);
             SetGarageGauge(1, ride == null ? "—" : $"{ride.acceleration:0.0}", (ride?.acceleration ?? 0f) / 14f, _compareAgainst?.acceleration / 14f);
             SetGarageGauge(2, ride == null ? "—" : $"{ride.steering:0}°", (ride?.steering ?? 0f) / 46f, _compareAgainst?.steering / 46f);
-            SetGarageGauge(3, ride == null ? "—" : $"{ride.impactResistance * 100f:0}", ride?.impactResistance ?? 0f, _compareAgainst?.impactResistance);
+            SetGarageGauge(3, ride == null ? "—" : $"{ride.DamageReduction:P0}", ride?.DamageReduction ?? 0f, _compareAgainst?.DamageReduction);
             RefreshGarageRentalStatus();
 
             if (_shownShelf != shelfIndex)
@@ -312,7 +312,7 @@ namespace CarCrash
             if (_garageShelves[1] != null)
                 foreach (var tile in _garageShelves[1].Tiles)
                     tile.Lock.SetActive(CarCrashHudInput.RideLocked(_session.Garage.vehicles[tile.Index]));
-            SetText(_garageDrive, locked ? "Watch clip   ·   24h pass" : _session.GarageForMission ? "Use car" : "Drive");
+            SetText(_garageDrive, locked ? "Watch clip   ·   24h pass" : _session.GarageRestart ? "Restart with this car" : _session.GarageForMission ? "Use car" : "Drive");
             _garageDrive.GetComponentInParent<RacingHudGraphic>(true).color = premium ? PremiumAccent : Energy;
             _customizeRide.interactable = ride != null && !locked;
             _customizeRide.GetComponentInChildren<Text>(true).color = locked ? new Color32(124, 141, 163, 255) : Frost;
