@@ -7,9 +7,13 @@ namespace CarCrash
     {
         private const float PinSeconds = 3f;
         private const float EscapeSeconds = 5f;
+        private const float StarDropSeconds = 1f;
         private const float EscapeRange = 65f;
         private const float PinRange = 8f;
         private const float Ground = .035f;
+        public const float AlertSeconds = 5f;
+        public const float EscalationSeconds = 12f;
+        private const float Windup = 1.2f;
 
         private sealed class Patrol
         {
@@ -38,15 +42,27 @@ namespace CarCrash
         private GarageVehicle _interceptor, _utility;
         private Rigidbody _driverBody;
         private CityBreakableRenderer _streets;
-        private int _previousHits, _chaseHits, _active;
+        private int _previousHits, _active, _chasePeak, _starsAtCover;
         private float _pinned, _unseen, _noticeUntil, _reinforcements;
+        private float _visibleSeconds, _ramAt, _nextRam;
+        private Patrol _attacker;
+        private Vector3 _attackLane, _attackHeading;
 
         public int WantedLevel { get; private set; }
+        public float AlertSecondsRemaining { get; private set; }
+        public float NextStarProgress => WantedLevel < Response.Length ? _visibleSeconds / EscalationSeconds : 0f;
+        public int RamContacts => _game != null ? _game.scoring.PatrolRams : 0;
+        public bool RamThreat => _attacker != null;
         public int PeakWanted { get; private set; }
         public int Escapes { get; private set; }
         public int EscapeCredits { get; private set; }
         public int Busts { get; private set; }
         public float EscapeProgress => _unseen / EscapeSeconds;
+        // The last star drains over the remaining escape time, even if the
+        // player only had one star to begin with.
+        public float StarFade => _unseen <= 0f ? 0f : WantedLevel > 1
+            ? Mathf.Repeat(_unseen, StarDropSeconds) / StarDropSeconds
+            : Mathf.InverseLerp((_starsAtCover - 1) * StarDropSeconds, EscapeSeconds, _unseen);
         public float BustProgress => _pinned / PinSeconds;
 
         public bool TryGetPursuer(int index, out Vector3 position)
@@ -106,6 +122,7 @@ namespace CarCrash
                 patrol.Center = center;
                 patrol.Speed = patrol.Blocking ? 0f : 12f;
                 patrol.CheckSightAt = 0f;
+                patrol.HasSight = false;
                 patrol.Mover.DispatchPatrol(spot, heading);
                 patrol.Car.Root.gameObject.SetActive(true);
                 patrol.Car.Animate(0f, 0f);
@@ -118,26 +135,36 @@ namespace CarCrash
         {
             if (_interceptor == null) return;
             var player = _game.vehicle.transform;
-            if (_previousHits < _game.scoring.Hits)
-            {
-                _chaseHits += _game.scoring.Hits - _previousHits;
-                _previousHits = _game.scoring.Hits;
-                var level = Mathf.Min(Response.Length, 1 + (_chaseHits - 1) / 2);
-                if (level != WantedLevel) _reinforcements = 0f;
-                WantedLevel = level;
-                PeakWanted = Mathf.Max(PeakWanted, level);
-                _unseen = _statusAt = 0f;
-            }
+            var incident = _game.scoring.Hits > _previousHits;
+            _previousHits = _game.scoring.Hits;
             if (WantedLevel == 0)
             {
-                if (Time.time >= _noticeUntil) Status = "";
-                return;
+                // A single pileup starts one call. More hits neither skip levels
+                // nor reset the countdown. Quiet driving never starts a chase.
+                if (AlertSecondsRemaining > 0f)
+                    AlertSecondsRemaining = Mathf.Max(0, AlertSecondsRemaining - Time.deltaTime);
+                else if (incident)
+                {
+                    AlertSecondsRemaining = AlertSeconds;
+                    _statusAt = 0f;
+                }
+                else
+                {
+                    if (Time.time >= _noticeUntil) Status = "";
+                    return;
+                }
+                if (AlertSecondsRemaining > 0f)
+                {
+                    if (Time.time >= _statusAt)
+                    {
+                        Status = $"Police alerted   •   {Mathf.CeilToInt(AlertSecondsRemaining)}s";
+                        _statusAt = Time.time + .15f;
+                    }
+                    return;
+                }
+                RaiseLevel(player);
             }
-            if (_active < WantedLevel && Time.time >= _reinforcements)
-            {
-                while (_active < WantedLevel && Dispatch(_active, player)) _active++;
-                _reinforcements = Time.time + .5f;
-            }
+            if (_unseen <= 0f && _active < WantedLevel && Time.time >= _reinforcements) SendBackup(player);
 
             var nearest = float.MaxValue;
             var warning = Vector3.zero;
@@ -161,7 +188,8 @@ namespace CarCrash
                 // Rank actual crossing paths ahead of proximity alone.
                 var closing = _driverBody.linearVelocity - (unit.Mover.Nudged ? unit.Mover.Body.linearVelocity : unit.Mover.velocity);
                 var seconds = Vector3.Dot(delta, closing) / Mathf.Max(1f, closing.sqrMagnitude);
-                var risk = seconds > 0f && seconds < 1.55f && (delta - closing * seconds).sqrMagnitude < 6.25f;
+                var risk = seconds > 0f && seconds < 1.55f && (delta - closing * seconds).sqrMagnitude < 6.25f &&
+                    Vector3.Dot(player.forward, delta) > -2f;
                 var priority = risk ? seconds - 2f : separation;
                 if (priority >= urgency) continue;
                 urgency = priority;
@@ -172,13 +200,42 @@ namespace CarCrash
 
             // A shoulder or parking lot is not cover. Start the escape clock only
             // after dispatch, when every unit is distant, disabled or out of sight.
-            _unseen = _active > 0 && nearest > EscapeRange ? _unseen + Time.deltaTime : 0f;
+            if (_active > 0 && nearest > EscapeRange)
+            {
+                if (_unseen == 0f)
+                {
+                    if (_attacker != null) CancelRam();
+                    _starsAtCover = WantedLevel;
+                    _statusAt = 0f;
+                }
+                _unseen += Time.deltaTime;
+                var remaining = Mathf.Max(1, _starsAtCover - Mathf.FloorToInt(_unseen / StarDropSeconds));
+                if (remaining < WantedLevel)
+                {
+                    WantedLevel = remaining;
+                    RecallAbove(WantedLevel);
+                    _visibleSeconds = _statusAt = 0f;
+                }
+            }
+            else if (_unseen > 0f)
+            {
+                // Being spotted interrupts the countdown. Stars already lost
+                // stay lost until police earn a fresh reinforcement.
+                _unseen = _statusAt = 0f;
+            }
             var trapped = nearest < PinRange && _game.vehicle.SpeedKmh < 13f;
             _pinned = trapped ? _pinned + Time.deltaTime : 0f;
             if (_pinned >= PinSeconds || _unseen >= EscapeSeconds)
             {
                 EndPursuit(_pinned >= PinSeconds);
                 return;
+            }
+            StepPickup(nearest <= EscapeRange);
+            if (WantedLevel == 0) return;
+            if (nearest <= EscapeRange && WantedLevel < Response.Length)
+            {
+                _visibleSeconds += Time.deltaTime;
+                if (_visibleSeconds >= EscalationSeconds) RaiseLevel(player);
             }
             if (Time.time < _statusAt) return;
             _statusAt = Time.time + .15f;
@@ -187,9 +244,31 @@ namespace CarCrash
                 angle > 0f ? "Right" : "Left";
             var unitName = threat == 3 && !_patrols[threat].Blocking ? "Backup" : Response[threat].tactic;
             Status = _active == 0 ? "Police responding"
-                : trapped ? $"Drive! Bust in {Mathf.CeilToInt(PinSeconds - _pinned)}s"
-                : _unseen > 0f ? $"Escaping   •   {Mathf.CeilToInt(EscapeSeconds - _unseen)}s"
-                : $"{(onCourse ? "Watch out!" : unitName)}   •   {bearing} {Mathf.RoundToInt(warning.magnitude)} m";
+                : _pinned > 0f ? $"Drive! Bust in {Mathf.CeilToInt(PinSeconds - _pinned)}s"
+                : Time.time < _pickupNotice ? $"-1 star   •   {WantedLevel} left"
+                : _unseen > 0f ? $"Hidden   •   Clear in {Mathf.CeilToInt(EscapeSeconds - _unseen)}s"
+                : RamThreat ? "Rear ram!   •   Dodge"
+                : onCourse ? $"Dodge   •   {bearing} {Mathf.RoundToInt(warning.magnitude)} m"
+                : TryGetStarPickup(out var spot) ? PickupHint(spot)
+                : WantedLevel == 1 && _visibleSeconds < 2f ? "Break sight for 5s"
+                : NextStarProgress > .75f ? $"Backup in {Mathf.CeilToInt(EscalationSeconds - _visibleSeconds)}s"
+                : $"{unitName}   •   {bearing} {Mathf.RoundToInt(warning.magnitude)} m";
+        }
+
+        private void RaiseLevel(Transform player)
+        {
+            if (WantedLevel == 0) _nextPickup = Time.time + PickupDelay;
+            WantedLevel++;
+            _chasePeak = Mathf.Max(_chasePeak, WantedLevel);
+            PeakWanted = Mathf.Max(PeakWanted, WantedLevel);
+            _visibleSeconds = _statusAt = 0f;
+            SendBackup(player);
+        }
+
+        private void SendBackup(Transform player)
+        {
+            while (_active < WantedLevel && Dispatch(_active, player)) _active++;
+            _reinforcements = Time.time + .5f;
         }
 
         private bool SeesDriver(Patrol unit, Vector3 delta, float distance)
@@ -215,6 +294,9 @@ namespace CarCrash
         {
             if (_active == 0) return;
             var target = PursuitRoad(_driverBody.position, _driverBody.rotation * Vector3.forward, out _);
+            if (_attacker != null && (_attacker.Mover.IsReleased || Time.fixedTime > _ramAt + 2.6f ||
+                _game.vehicle.ForwardSpeedKmh < 15f || _game.vehicle.StuntFlight || _unseen > 0f))
+                CancelRam();
             for (int i = 0; i < _active; i++)
             {
                 var unit = _patrols[i];
@@ -232,6 +314,45 @@ namespace CarCrash
             }
         }
 
+        private void CancelRam()
+        {
+            _attacker.Mover.PatrolRamming = false;
+            _attacker = null;
+            _nextRam = Time.fixedTime + Mathf.Lerp(6f, 3.8f, (WantedLevel - 1) * .25f);
+            _statusAt = 0f;
+        }
+
+        // Commit to a lane, not the driver's future position. Sidestepping the
+        // marked line or taking a turn beats the attack. Only one car lunges.
+        private void PlanRam(Patrol unit, int index, Vector3 target, Vector3 next, float remaining)
+        {
+            var forward = unit.Heading * Vector3.forward;
+            if (_attacker == unit)
+            {
+                if (next != target || Vector3.Dot(_attackHeading, _driverBody.rotation * Vector3.forward) < .82f ||
+                    Vector3.Dot(_driverBody.position - unit.Mover.Body.position, _attackHeading) < 2f ||
+                    !unit.HasSight || remaining > 39f) CancelRam();
+                else unit.Mover.PatrolRamming = Time.fixedTime >= _ramAt;
+                return;
+            }
+            if (_unseen > 0f || _attacker != null || index == 3 || Time.fixedTime < _nextRam || next != target ||
+                !unit.HasSight || remaining > 30f || _game.vehicle.StuntFlight ||
+                _game.vehicle.ForwardSpeedKmh < 22f || Vector3.Dot(_driverBody.linearVelocity, forward) < 5.5f ||
+                Vector3.Dot(forward, _driverBody.rotation * Vector3.forward) < .95f ||
+                Vector3.Dot(target - unit.Center, forward) < 4f) return;
+            var side = unit.Heading * Vector3.right;
+            var lane = Vector3.Dot(_driverBody.position - target, side);
+            if (Mathf.Abs(lane) > RoadShoulder(side)) return;
+            _attacker = unit;
+            _ramAt = Time.fixedTime + Windup;
+            _attackHeading = forward;
+            _attackLane = side * (lane - Mathf.Sign(lane) * .38f);
+            _statusAt = 0f;
+        }
+
+        private static float RoadShoulder(Vector3 side) => (Mathf.Abs(side.x) > .7f
+            ? CityRoadNetwork.AvenueHalfWidth : CityRoadNetwork.CrossStreetHalfWidth) - 1.35f;
+
         private void Follow(Patrol unit, int index, Vector3 target, float dt)
         {
             // The fourth unit holds a diagonal barrier in the opposing lanes
@@ -247,6 +368,7 @@ namespace CarCrash
             var next = NextJunction(unit.Center, target);
             var toCorner = next - unit.Center;
             var remaining = toCorner.magnitude;
+            PlanRam(unit, index, target, next, remaining);
             var rotation = unit.Heading;
             var travel = 0f;
             if (remaining > .001f)
@@ -254,24 +376,26 @@ namespace CarCrash
                 var desired = Quaternion.LookRotation(toCorner);
                 rotation = Quaternion.RotateTowards(rotation, desired, 230f * dt);
                 var lastLeg = next == target;
-                var gap = lastLeg ? Response[index].gap : 0f;
+                var attack = unit.Mover.PatrolRamming;
+                var gap = attack ? 1.5f : _attacker == unit ? 12f : lastLeg ? Response[index].gap : 0f;
                 var cornerSpeed = lastLeg ? Mathf.Max(0f, Vector3.Dot(_driverBody.linearVelocity, toCorner.normalized)) : 9f;
                 var limit = Mathf.Sqrt(cornerSpeed * cornerSpeed + 32f * Mathf.Max(0f, remaining - gap));
-                var speed = Mathf.Min(21f + 3.8f * WantedLevel, limit);
+                if (attack) limit = cornerSpeed + 9f + WantedLevel * .75f;
+                var speed = Mathf.Min(34f + 2.8f * WantedLevel, limit);
                 if (Quaternion.Angle(rotation, desired) > 55f) speed = 0f;
-                unit.Speed = Mathf.MoveTowards(unit.Speed, speed, (speed < unit.Speed ? 18f : 8f) * dt);
+                unit.Speed = Mathf.MoveTowards(unit.Speed, speed, (speed < unit.Speed ? 18f : attack ? 13f : 8f) * dt);
                 travel = Mathf.Min(unit.Speed * dt, Mathf.Max(0f, remaining - gap));
             }
             unit.Heading = rotation;
             var goal = rotation * Vector3.right * Response[index].lane;
             // Close in behind the driver's actual lane. Never sidestep a ram.
-            if (index == 0 && next == target)
+            if (_attacker == unit) goal = _attackLane;
+            else if (index == 0 && next == target)
             {
                 var side = rotation * Vector3.right;
                 // Use the width of the road on the final approach. With a fixed
                 // centre-lane offset the tail stopped just outside arrest range.
-                var shoulder = (Mathf.Abs(side.x) > .7f
-                    ? CityRoadNetwork.AvenueHalfWidth : CityRoadNetwork.CrossStreetHalfWidth) - 1.35f;
+                var shoulder = RoadShoulder(side);
                 goal = side * Mathf.Clamp(Vector3.Dot(_driverBody.position - target, side), -shoulder, shoulder);
             }
             var center = Vector3.MoveTowards(unit.Center, next, travel);
@@ -311,17 +435,27 @@ namespace CarCrash
             return false;
         }
 
-        private void EndPursuit(bool caught)
+        private void RecallAbove(int level)
         {
-            for (var i = 0; i < _active; i++)
+            while (_active > level)
             {
-                var patrol = _patrols[i];
+                var patrol = _patrols[--_active];
                 if (!patrol.Mover.IsReleased || patrol.Mover.Nudged) patrol.Car.Root.gameObject.SetActive(false);
                 // Leave wrecks solid until the next dispatch, even after an escape.
             }
-            var reward = 80 + (WantedLevel - 1) * 30;
-            _chaseHits = _active = WantedLevel = 0;
-            _pinned = _unseen = 0f;
+        }
+
+        private void EndPursuit(bool caught)
+        {
+            if (_pickup != null && _pickup.Available) _pickup.Hide();
+            _pickupNotice = 0f;
+            if (_attacker != null) CancelRam();
+            RecallAbove(0);
+            // The highest level on this chase determines its one payout.
+            // PeakWanted is separate and persists for the entire career drive.
+            var reward = 80 + (_chasePeak - 1) * 30;
+            _chasePeak = WantedLevel = 0;
+            _pinned = _unseen = _visibleSeconds = _nextRam = 0f;
             _noticeUntil = Time.time + 4f;
             if (!caught)
             {

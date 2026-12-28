@@ -15,6 +15,7 @@ namespace CarCrash
         private readonly Vector2[] _outer=new Vector2[36],_inner=new Vector2[36];
         public Shape shape;
         public float value;
+        internal float starFade;
         public bool boosting;
         public bool showroom;
         public Transform player;
@@ -234,12 +235,18 @@ namespace CarCrash
             for (var star = 0; star < 5; star++)
             {
                 var center = new Vector2(r.xMin + (star + .5f) * step, r.center.y);
+                // Drain just the next star, leaving its outline in place. The
+                // bar under the row tracks the full five-second escape.
+                var fading = star == (int)value - 1 && starFade > 0f;
+                var fill = fading ? Color.Lerp(color, accent, Mathf.Min(1f, starFade * 4f)) : color;
+                var scale = fading ? 1f - starFade : 1f;
                 for (var i = 0; i < 10; i++)
                 {
                     var a = _outer[i];
                     var b = _outer[(i + 1) % 10];
-                    if (star < value) Triangle(vh, center, center + a, center + b, color);
-                    else Four(vh, center + a, center + b, center + b * .69f, center + a * .69f, outline, outline);
+                    if (star < value) Triangle(vh, center, center + a * scale, center + b * scale, fill);
+                    if (fading || star >= value)
+                        Four(vh, center + a, center + b, center + b * .69f, center + a * .69f, outline, outline);
                 }
             }
         }
@@ -396,6 +403,21 @@ namespace CarCrash
                 for (var i = 0; i < 5; i++)
                     if (competition.TryGetPursuer(i, out var position))
                         PoliceMarker(vh, inner, p, Map(position), overview ? 1.3f : 1f, placed++);
+                if (competition.TryGetStarPickup(out var pickup))
+                {
+                    var radius = overview ? 9f : 7f;
+                    var token = MapMarkerSpot(inner, p, Map(pickup), radius, placed);
+                    Disc(vh, token, radius, CoastalHudTheme.Seafoam);
+                    Disc(vh, token, radius * .78f, CoastalHudTheme.Ink);
+                    var last = token + Vector2.up * (radius * .68f);
+                    for (int i = 1; i <= 10; i++)
+                    {
+                        float a = i * Mathf.PI * .2f;
+                        var next = token + new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * (radius * (i % 2 == 0 ? .68f : .32f));
+                        Triangle(vh, token, last, next, CoastalHudTheme.Amber);
+                        last = next;
+                    }
+                }
             }
             Disc(vh,p,10,new Color(accent.r,accent.g,accent.b,.38f));
             Disc(vh,p,7.5f,CoastalHudTheme.Ink);

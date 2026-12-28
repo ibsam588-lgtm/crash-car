@@ -48,9 +48,13 @@ namespace CarCrash
             if (!_eventBacking.activeSelf) return;
             var box = (RectTransform)_eventBacking.transform;
             var height = ranked && hasHint ? 58f : 34f;
-            var timer = Mathf.Max(race.EscapeProgress, race.BustProgress);
-            var timing = wanted && timer > 0f;
-            Color tint = race.BustProgress > 0 ? new Color32(255, 126, 105, 255) : Accent;
+            var alerted = race.AlertSecondsRemaining > 0f;
+            var timer = alerted ? 1f - race.AlertSecondsRemaining / StreetCompetition.AlertSeconds :
+                race.BustProgress > 0f ? race.BustProgress :
+                race.EscapeProgress > 0f ? race.EscapeProgress : race.NextStarProgress;
+            var timing = (wanted || alerted) && timer > 0f;
+            Color tint = race.BustProgress > 0 || race.RamThreat ? new Color32(255, 126, 105, 255) :
+                race.EscapeProgress > 0 ? Accent : CoastalHudTheme.Amber;
             var track = (RectTransform)_chaseClock.parent;
             track.gameObject.SetActive(timing);
             if (timing)
@@ -75,16 +79,17 @@ namespace CarCrash
                     width = Mathf.Min(width, 310f);
                     x = (box.sizeDelta.x - width) * .5f;
                     _wantedStars.rectTransform.anchoredPosition = new Vector2(x, -y - 3f);
-                    if (_wantedStars.value != race.WantedLevel)
+                    if (_wantedStars.value != race.WantedLevel || _wantedStars.starFade != race.StarFade)
                     {
                         _wantedStars.value = race.WantedLevel;
+                        _wantedStars.starFade = race.StarFade;
                         _wantedStars.SetVerticesDirty();
                     }
                     var reserved = _wantedStars.rectTransform.sizeDelta.x + 8f;
                     x += reserved;
                     width -= reserved;
                 }
-                _raceRank.color = timing ? tint : wanted ? CoastalHudTheme.Amber : Accent;
+                _raceRank.color = wanted || alerted ? tint : Accent;
                 _raceRank.rectTransform.anchoredPosition = new Vector2(x, -y);
                 _raceRank.rectTransform.sizeDelta = new Vector2(width, 26f);
             }
@@ -192,7 +197,10 @@ namespace CarCrash
                     CoastGoal.Distance => $"Drive   {value:N0} / {entry.Target:N0} m",
                     CoastGoal.Hits => $"Smash cars or props   {value} / {entry.Target}",
                     CoastGoal.Combo => $"Chain {entry.Target} hits   •   Best {value}",
-                    CoastGoal.Escape => $"Escape the police   {value} / {entry.Target}",
+                    CoastGoal.Heat when !ranked => "Smash a car or prop to alert police",
+                    CoastGoal.Heat => $"Stay in sight   •   Wanted {value} / {entry.Target}",
+                    CoastGoal.Escape when !ranked => "Smash a car or prop to alert police",
+                    CoastGoal.Escape => $"Hide for 5s   •   Escapes {value} / {entry.Target}",
                     _ => entry.Objective
                 };
             }

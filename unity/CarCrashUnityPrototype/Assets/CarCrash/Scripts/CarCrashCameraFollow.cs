@@ -35,6 +35,8 @@ namespace CarCrash
         private bool _snapToDrive;
         private Vector3 _lastDrivePosition;
         private float _turnLead;
+        private StreetCompetition _competition;
+        private float _rearView, _holdWideUntil;
         private float _garageDisplayAngle;
         private (float orbit, float direction, bool automatic, float fieldOfView) _roadShowcase;
         private readonly RaycastHit[] _obstructions = new RaycastHit[64];
@@ -46,6 +48,7 @@ namespace CarCrash
 
         private void Start()
         {
+            _competition = GetComponent<CarCrashHudInput>()?.Competition;
             foreach(var traffic in FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))
                 RegisterTraffic(traffic);
         }
@@ -187,6 +190,11 @@ namespace CarCrash
                     (1f - Mathf.InverseLerp(1.5f, 2.4f, size.y));
                 localOffset.z -= 1.12f - .53f * close;
                 localOffset.y += .27f - .32f * close;
+                // Let the pursuing car enter the frame before contact without
+                // swinging the view away from the road or the driver's exit.
+                if (_competition?.RamThreat == true) _holdWideUntil = Time.time + .95f;
+                _rearView = Mathf.MoveTowards(_rearView, Time.time < _holdWideUntil ? 1f : 0f, dt * 1.65f);
+                localOffset += new Vector3(1.25f, 1.9f, -3.65f) * Mathf.SmoothStep(0f, 1f, _rearView);
             }
             if (_camera.aspect < 1.4f && View != DrivingView.Bonnet)
             {
@@ -219,6 +227,7 @@ namespace CarCrash
                 var road = forward * Mathf.Min(lookAhead, 4.2f + speed * 2.8f)
                     + Vector3.Cross(Vector3.up, forward) * (_turnLead * 1.35f);
                 aim = target.position + road + Vector3.up * (.57f + Mathf.Max(0, size.y - 1.4f) * .32f);
+                aim -= forward * (_rearView * 3.6f);
             }
             LookAt(aim, relocated ? 1f : blend);
             var boost = _vehicle != null && _vehicle.BoostActive ? 6f : 0f;

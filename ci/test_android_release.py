@@ -12,8 +12,24 @@ from android_release import PACKAGE, MIN_VERSION_CODE, audit_manifest, check_key
 
 
 class ReleaseSafetyTests(unittest.TestCase):
-    def manifest(self, package=PACKAGE, target=36, debug="false", code=100001):
-        return f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" android:versionCode="{code}"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="{target}"/><application android:debuggable="{debug}"/></manifest>'
+    def manifest(self, package=PACKAGE, target=36, debug="false", code=100001, orientation="11"):
+        return f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" android:versionCode="{code}">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="{target}"/>
+            <application android:debuggable="{debug}">
+                <activity android:name="SignIn" android:screenOrientation="portrait"/>
+                <activity android:name="Game" android:screenOrientation="{orientation}">
+                    <intent-filter><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+                </activity>
+            </application>
+        </manifest>"""
+
+    def test_launcher_allows_both_landscape_directions_only(self):
+        for value in ("11", "userLandscape", "6", "sensorLandscape"):
+            with self.subTest(value=value):
+                audit_manifest(self.manifest(orientation=value), 100001)
+        for value in ("", "13", "fullUser", "portrait", "landscape", "reverseLandscape"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "landscape"):
+                audit_manifest(self.manifest(orientation=value), 100001)
 
     def test_release_identity(self):
         self.assertEqual(audit_manifest(self.manifest(), 100001)["targetSdk"], 36)

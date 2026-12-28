@@ -51,7 +51,7 @@ namespace CarCrash
 
         private void OnCollisionEnter(Collision collision)
         {
-            if (_mover == null || (_mover.IsReleased && !_mover.Nudged) || collision.rigidbody == null || collision.contactCount == 0)
+            if (_mover == null || _mover.RecoveringRam || (_mover.IsReleased && !_mover.Nudged) || collision.rigidbody == null || collision.contactCount == 0)
             {
                 return;
             }
@@ -67,6 +67,16 @@ namespace CarCrash
             var center = TrafficDeflection.ContactCenter(collision);
             var impactKmh = TrafficDeflection.ClosingSpeed(collision);
             var relativeKmh = Mathf.Min(240f, collision.relativeVelocity.magnitude * 3.6f);
+            // Only a committed rear strike is an attack. Reversing into a unit,
+            // a glancing touch or a head-on crash still uses normal traffic rules.
+            if (player != null && _mover.PatrolRamming && !_mover.IsReleased && impactKmh >= minimumImpactKmh &&
+                Vector3.Dot(player.transform.forward, (player.transform.position - transform.position).normalized) > .72f)
+            {
+                _mover.ReleaseAfterRam(collision.rigidbody, impactKmh / 3.6f, contact.normal);
+                _crashVisual?.ApplyImpact(center, collision.relativeVelocity, impactKmh, 0, contact.normal);
+                scoring?.RegisterPatrolRam(center, impactKmh);
+                return;
+            }
             if (impactKmh < minimumImpactKmh || (player != null && scoring != null && impactKmh < scoring.minimumImpactKmh))
             {
                 if (player != null && !_mover.IsReleased && player.CurrentBrake < .1f &&

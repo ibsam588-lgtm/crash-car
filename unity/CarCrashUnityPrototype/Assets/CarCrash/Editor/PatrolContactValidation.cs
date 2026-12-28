@@ -55,7 +55,8 @@ namespace CarCrashEditor
 
         private static void Attach()
         {
-            _deadline = EditorApplication.timeSinceStartup + 210;
+            // Several independent alerts and a full five-star chase now run in real time.
+            _deadline = EditorApplication.timeSinceStartup + 360;
             _stage = "start Free Drive";
             _run = Run();
             EditorApplication.update -= Tick;
@@ -95,6 +96,104 @@ namespace CarCrashEditor
             Checks.Add(_stage + " / " + check);
         }
 
+        private static IEnumerable Dispatch(CarCrashHudInput game, bool testDelay = false)
+        {
+            var police = game.Competition;
+            var began = Time.time;
+            game.scoring.RegisterCityPropBreak(VehicleImpactSurface.Metal, 60);
+            while (police.AlertSecondsRemaining <= 0f && Time.time - began < 1f) yield return null;
+            Check(police.AlertSecondsRemaining > 0f && police.WantedLevel == 0 && !police.TryGetPursuer(0, out _),
+                "A smash starts a warning before police or stars appear");
+            if (testDelay)
+            {
+                var left = police.AlertSecondsRemaining;
+                game.PauseRun();
+                var pause = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - pause < .25f) yield return null;
+                Check(police.AlertSecondsRemaining == left, "Pause freezes the warning clock");
+                game.ResumeRun();
+                while (Time.time - began < StreetCompetition.AlertSeconds * .5f) yield return null;
+                for (int i = 0; i < 8; i++) game.scoring.RegisterCityPropBreak(VehicleImpactSurface.Wood, 55);
+                yield return null;
+                Check(police.WantedLevel == 0 && GameObject.Find("Wanted stars") == null,
+                    "Nine quick smashes cannot skip the warning or award instant stars");
+            }
+            while (police.WantedLevel == 0 && Time.time - began < StreetCompetition.AlertSeconds + 1f)
+                yield return null;
+            Check(Time.time - began >= StreetCompetition.AlertSeconds - .1f &&
+                police.WantedLevel == 1 && police.TryGetPursuer(0, out _) && !police.TryGetPursuer(1, out _),
+                $"A single patrol responds after {Time.time - began:F2} s");
+        }
+
+        // Keep the real driver rolling just above arrest speed on an empty
+        // avenue. Neither the police transforms nor chase timers are staged.
+        private static IEnumerable AwaitLevel(StreetCompetition police, Rigidbody player, int level, float firstStar)
+        {
+            var due = (level - 1) * StreetCompetition.EscalationSeconds;
+            while (police.WantedLevel == level - 1 && Time.time - firstStar < due + 3f)
+            {
+                player.linearVelocity = new Vector3(0, player.linearVelocity.y, 4.8f);
+                yield return null;
+            }
+            var elapsed = Time.time - firstStar;
+            Check(elapsed >= due - .2f && police.WantedLevel == level,
+                $"Visible pursuit reaches star {level} after {elapsed:F2} s");
+            var wait = Time.time;
+            while (!police.TryGetPursuer(level - 1, out _) && Time.time - wait < 1f) yield return null;
+            var stars = GameObject.Find("Wanted stars")?.GetComponent<RacingHudGraphic>();
+            Check(stars != null && stars.value == level && police.TryGetPursuer(level - 1, out _) &&
+                !police.TryGetPursuer(level, out _), $"HUD and newest dispatch match level {level}");
+        }
+
+        private static IEnumerable CoolDown(CarCrashHudInput game)
+        {
+            var police = game.Competition;
+            var hidden = new Vector3(-230f, .18f, 560f);
+            int credits = police.EscapeCredits, escapes = police.Escapes;
+            _stage = "Losing stars";
+            for (int attempt = 0; attempt < 2; ++attempt)
+            {
+                // First drop from five to three, then get spotted. On the
+                // second attempt the driver must earn a fresh five-second escape.
+                var initial = police.WantedLevel;
+                game.vehicle.RecoverAt(hidden, Quaternion.identity);
+                var start = Time.time;
+                for (int second = 1; second <= (attempt == 0 ? 2 : 4); ++second)
+                {
+                    while (Time.time - start < second + .2f) yield return null;
+                    int expected = Mathf.Max(1, initial - second);
+                    var stars = GameObject.Find("Wanted stars")?.GetComponent<RacingHudGraphic>();
+                    Check(police.WantedLevel == expected && stars != null && stars.value == expected &&
+                        !police.TryGetPursuer(expected, out _) && police.TryGetPursuer(0, out _) &&
+                        police.PeakWanted == 5 && police.EscapeCredits == credits && police.Escapes == escapes,
+                        $"After {second}s unseen the HUD shows {expected} stars, higher units stand down and no credits are paid");
+                }
+                if (attempt == 0)
+                {
+                    // The tail can have turned west towards the infield. Stage
+                    // on its actual street, clear of its hull and the flank car.
+                    Check(police.TryGetPursuer(0, out var tail), "A live tail can reacquire the driver");
+                    var sight = Mathf.Abs(tail.x) < 7f
+                        ? new Vector3(2.5f, .14f, tail.z + 24f)
+                        : new Vector3(tail.x - 24f, .14f, CityRoadNetwork.Nearest(CityRoadNetwork.CrossStreetZ, tail.z));
+                    game.vehicle.RecoverAt(sight, Quaternion.identity);
+                    var spotted = Time.time;
+                    while (Time.time - spotted < .4f) yield return null;
+                    Check(police.EscapeProgress == 0f && police.WantedLevel == 3 &&
+                        police.NextStarProgress > 0f && !police.TryGetPursuer(3, out _) &&
+                        police.Escapes == escapes && police.EscapeCredits == credits,
+                        "Being spotted resets the escape clock but preserves both lost stars");
+                    continue;
+                }
+
+                while (police.WantedLevel > 0 && Time.time - start < 6f) yield return null;
+                Check(Time.time - start >= 4.8f && police.WantedLevel == 0 && !police.TryGetPursuer(0, out _) &&
+                    GameObject.Find("Wanted stars") == null && police.PeakWanted == 5 &&
+                    police.Escapes == escapes + 1 && police.EscapeCredits == credits + 200,
+                    "Five uninterrupted seconds clear the last star and pay the five-star peak exactly once");
+            }
+        }
+
         private static IEnumerator Run()
         {
             CarCrashHudInput game;
@@ -111,38 +210,33 @@ namespace CarCrashEditor
             var score = game.scoring;
             var police = game.Competition;
 
-            // Use separate clear stretches of the same avenue. Only the dispatch
-            // conditions are seeded. Contacts must come from the physics simulation.
+            // Stage the driver on clear stretches of the same avenue. Contacts
+            // must come from the physics simulation, never a scripted damage call.
             foreach (var probe in new[] { "Reverse impact", "Parking nudge", "Head-on impact" })
             {
                 _stage = probe;
                 bool nudge = probe == "Parking nudge", forward = probe == "Head-on impact";
-                var start = new Vector3(forward ? 2.5f : .7f, .14f, forward ? 320f : nudge ? 135f : -225f);
+                var start = new Vector3(forward ? 2.5f : .7f, .14f, forward ? 230f : nudge ? 135f : -225f);
                 game.vehicle.RecoverAt(start, Quaternion.identity);
                 var since = Time.time;
                 while (Time.time - since < .6f) yield return null;
-                int chaseStart = score.Hits;
-                for (int i = 0; i < (forward ? 3 : 1); i++) score.RegisterCityPropBreak(VehicleImpactSurface.Metal, 60);
+                foreach (var frame in Dispatch(game, !forward && !nudge)) yield return frame;
                 since = Time.time;
-                while (police.WantedLevel == 0 && Time.time - since < 1f) yield return null;
+                var firstStar = since;
+                Check((player.position - start).sqrMagnitude < .25f && game.vehicle.SpeedKmh < 2f &&
+                    police.TryGetPursuer(0, out var first) && Vector3.Distance(first, player.position) > 18f,
+                    "Dispatch leaves the parked driver at rest and starts clear of the player");
                 if (forward)
                 {
+                    for (int i = 0; i < 8; i++) score.RegisterCityPropBreak(VehicleImpactSurface.Metal, 60);
+                    foreach (var frame in AwaitLevel(police, player, 2, firstStar)) yield return frame;
                     var interceptor = GameObject.Find("Patrol 2");
-                    Check(police.WantedLevel == 2 && interceptor != null && interceptor.transform.position.z > player.position.z &&
-                        GameObject.Find("Patrol 3") == null, "Three hits bring an oncoming interceptor at level two");
-                    for (int i = 0; i < 2; i++) score.RegisterCityPropBreak(VehicleImpactSurface.Metal, 60);
-                    since = Time.time;
-                    while (Time.time - since < .12f) yield return null;
-                    Check(police.WantedLevel == 3 && GameObject.Find("Patrol 3") != null &&
-                        GameObject.Find("Patrol 4") == null, "Five hits add a flank car at level three");
+                    Check(interceptor != null && interceptor.transform.position.z > player.position.z + 18f &&
+                        interceptor.transform.forward.z < 0f, "Second star brings an oncoming interceptor");
                 }
-                else Check(police.WantedLevel == 1 && GameObject.Find("Patrol 2") == null, "One hit dispatches one patrol");
                 var car = GameObject.Find(forward ? "Patrol 2" : "Patrol 1");
                 var mover = car?.GetComponent<MovingTrafficObstacle>();
                 var hull = car?.GetComponent<BoxCollider>();
-                Check((player.position - start).sqrMagnitude < .25f && game.vehicle.SpeedKmh < 2f &&
-                    mover != null && Vector3.Distance(mover.Body.position, player.position) > 18f,
-                    "Dispatch leaves the parked driver at rest and starts clear of the player");
                 Check(mover != null && !mover.IsReleased && mover.Body.isKinematic &&
                     car.GetComponent<TrafficImpactTarget>()?.scoring == score &&
                     hull != null && hull.enabled && !hull.isTrigger && !Physics.GetIgnoreCollision(chassis, hull),
@@ -198,40 +292,29 @@ namespace CarCrashEditor
 
                 if (forward)
                 {
-                    // The head-on impact itself was the sixth hit. Move clear of the wreck
-                    // and keep the same chase active for the final two reinforcements.
                     _stage = "Pursuit levels";
-                    Check(score.Hits - chaseStart == 6 && police.WantedLevel == 3, "Six hits keep the chase at level three");
-                    game.vehicle.RecoverAt(new Vector3(2.5f, .14f, 455f), Quaternion.identity);
-                    for (int hit = 7; hit <= 9; hit++)
-                    {
-                        score.RegisterCityPropBreak(VehicleImpactSurface.Metal, 60);
-                        since = Time.time;
-                        while (Time.time - since < .15f) yield return null;
-                        int expected = hit == 9 ? 5 : 4;
-                        Check(score.Hits - chaseStart == hit && police.WantedLevel == expected &&
-                            GameObject.Find("Patrol 4") != null && (GameObject.Find("Patrol 5") != null) == (expected == 5),
-                            $"Hit {hit} yields wanted level {expected} and dispatches through Patrol {expected}");
-                    }
+                    Check(police.WantedLevel == 2 && !police.TryGetPursuer(1, out _),
+                        "Disabling the interceptor clears its radar marker without adding a star");
+                    // Place the driver clear of the wreck, still inside the tail's sight range.
+                    game.vehicle.RecoverAt(new Vector3(2.5f, .14f, player.position.z + 28f), Quaternion.identity);
+                    foreach (var frame in AwaitLevel(police, player, 3, firstStar)) yield return frame;
+                    foreach (var frame in AwaitLevel(police, player, 4, firstStar)) yield return frame;
+                    var block = GameObject.Find("Patrol 4").GetComponent<Rigidbody>();
+                    Check(block.isKinematic && Mathf.Abs(block.transform.forward.x) > .7f,
+                        "The fourth patrol holds a diagonal roadblock");
+                    foreach (var frame in AwaitLevel(police, player, 5, firstStar)) yield return frame;
                     var armored = GameObject.Find("Patrol 5").GetComponent<Rigidbody>();
                     Check(police.PeakWanted == 5 && armored != null && armored.mass > 2000f,
                         "The chase peaks at level five with an armored SUV weighing over two tonnes");
                     var stars = GameObject.Find("Wanted stars")?.GetComponent<RacingHudGraphic>();
                     Check(stars != null && stars.value == 5 && police.TryGetPursuer(4, out _) && !police.TryGetPursuer(1, out _),
                         "All five stars light up and the radar excludes the disabled interceptor");
-                    var block = GameObject.Find("Patrol 4").GetComponent<Rigidbody>();
-                    Check(block.isKinematic && Mathf.Abs(block.transform.forward.x) > .7f,
-                        "The fourth patrol holds a diagonal roadblock");
                     int credits = police.EscapeCredits;
-                    game.vehicle.RecoverAt(new Vector3(-230f, .18f, 560f), Quaternion.identity);
-                    since = Time.time;
-                    while (police.WantedLevel > 0 && Time.time - since < 6f) yield return null;
-                    Check(police.WantedLevel == 0 && police.EscapeCredits == credits + 200 &&
-                        Time.time - since >= 4.8f, "Five-star escape takes five seconds and earns 200 credits");
+                    foreach (var frame in CoolDown(game)) yield return frame;
                     _stage = "Coast road";
                     int busts = police.Busts;
                     game.vehicle.RecoverAt(new Vector3(296.7f, .14f, 548f), Quaternion.identity);
-                    score.RegisterCityPropBreak(VehicleImpactSurface.Metal, 60);
+                    foreach (var frame in Dispatch(game)) yield return frame;
                     since = Time.time;
                     while (police.BustProgress < .1f && Time.time - since < 5f) yield return null;
                     Check(police.WantedLevel == 1 && police.BustProgress > 0 && police.EscapeProgress == 0 &&
@@ -250,6 +333,81 @@ namespace CarCrashEditor
                     "A disabled patrol cannot bust the driver and the pursuit clears");
             }
 
+            _stage = "Police-initiated ram";
+            game.vehicle.RecoverAt(new Vector3(.7f, .14f, 90f), Quaternion.identity);
+            foreach (var frame in Dispatch(game)) yield return frame;
+            {
+                var tail = GameObject.Find("Patrol 1").GetComponent<MovingTrafficObstacle>();
+                var hull = tail.GetComponent<BoxCollider>();
+                var hits = score.Hits;
+                var damage = score.DamageRevision;
+                var points = score.Score;
+                var rams = police.RamContacts;
+                var since = Time.time;
+                // Give the driver one initial speed of 54 km/h. Coast without
+                // touching the controls so only the tail can initiate a crash.
+                player.linearVelocity = Vector3.forward * 15f;
+                while (!police.RamThreat && Time.time - since < 6f) yield return null;
+                var warning = Time.time;
+                Check(police.RamThreat && police.RamContacts == rams && !tail.IsReleased,
+                    "The driver receives a rear attack warning before contact");
+                var effects = game.vehicle.GetComponent<VehicleImpactEffects>();
+                var bursts = effects.TotalBursts;
+                var speed = player.linearVelocity.z;
+                while (police.RamContacts == rams && Time.time - since < 9f)
+                {
+                    speed = player.linearVelocity.z;
+                    yield return null;
+                }
+                Check(police.RamContacts == rams + 1 && tail.Nudged && !tail.Body.isKinematic &&
+                    Time.time - warning >= 1f && tail.Body.position.z < player.position.z &&
+                    !Physics.GetIgnoreCollision(chassis, hull),
+                    $"A moving patrol strikes from behind after {Time.time - since:F2} s (tail {tail.Body.position}, driver {player.position})");
+                Check(effects.TotalBursts == bursts + 1 && player.linearVelocity.z > speed && tail.Body.linearVelocity.z > 0,
+                    "The bumper strike pushes the driver forward, keeps the patrol rolling and produces one impact burst");
+                since = Time.time;
+                while (Time.time - since < .45f) yield return null;
+                Check(score.DamageRevision == damage + 1 && score.Hits == hits && score.Score == points,
+                    "A police ram deals one damage event without awarding points or hits");
+                while (tail.Nudged && Time.time - since < 5f) yield return null;
+                Check(!tail.IsReleased && tail.Body.isKinematic && police.TryGetPursuer(0, out _),
+                    "The patrol rolls free and returns to pursuit after a ram");
+                var escapes = police.Escapes;
+                var creditsBeforeEscape = police.EscapeCredits;
+                game.vehicle.RecoverAt(new Vector3(-230f, .18f, 560f), Quaternion.identity);
+                since = Time.time;
+                while (police.WantedLevel > 0 && Time.time - since < 6f) yield return null;
+                Check(police.Escapes == escapes + 1 && police.WantedLevel == 0 && police.PeakWanted == 5 &&
+                    police.EscapeCredits == creditsBeforeEscape + 80,
+                    "A later one-star chase earns 80 credits without inheriting the previous five-star bonus");
+            }
+
+            // Change lanes during the telegraph. The tail must finish the run
+            // along the original line instead of homing on the new lane.
+            _stage = "Dodge";
+            game.vehicle.RecoverAt(new Vector3(298.5f, .14f, 270f), Quaternion.identity);
+            foreach (var frame in Dispatch(game)) yield return frame;
+            {
+                var since = Time.time;
+                var damage = score.DamageRevision;
+                var before = police.RamContacts;
+                player.linearVelocity = Vector3.forward * 15f;
+                while (!police.RamThreat && Time.time - since < 6f) yield return null;
+                Check(police.RamThreat, "A new chase can announce a second attack");
+                var position = player.position;
+                game.vehicle.RecoverAt(new Vector3(293.5f, .14f, position.z), Quaternion.identity);
+                player.linearVelocity = Vector3.forward * 15f;
+                since = Time.time;
+                while (police.RamThreat && Time.time - since < 5f) yield return null;
+                Check(!police.RamThreat && police.RamContacts == before && score.DamageRevision == damage &&
+                    police.TryGetPursuer(0, out var miss) && Mathf.Abs(miss.x - player.position.x) > 2f,
+                    "The patrol misses the driver in the adjacent lane");
+                game.vehicle.RecoverAt(new Vector3(-230f, .18f, 560f), Quaternion.identity);
+                since = Time.time;
+                while (police.WantedLevel > 0 && Time.time - since < 6f) yield return null;
+                Check(police.WantedLevel == 0, "The driver can escape after dodging");
+            }
+
             // These two points straddle the former off-road cutoff. Both are on
             // the same open stretch of coastal asphalt, within sight of the tail.
             foreach (var x in new[] { 284.5f, 283.8f })
@@ -260,7 +418,7 @@ namespace CarCrashEditor
                 while (Time.time - since < .5f) yield return null;
                 var busts = police.Busts;
                 var credits = police.EscapeCredits;
-                score.RegisterCityPropBreak(VehicleImpactSurface.Wood, 55f);
+                foreach (var frame in Dispatch(game)) yield return frame;
                 since = Time.time;
                 while (police.BustProgress == 0f && Time.time - since < 5f) yield return null;
                 Check(police.TryGetPursuer(0, out var tail) && Vector3.Distance(player.position, tail) < 8f &&
@@ -278,12 +436,12 @@ namespace CarCrashEditor
             game.vehicle.RecoverAt(new Vector3(.7f, .14f, -225f), Quaternion.identity);
             Physics.SyncTransforms();
             var priorEscapes = police.Escapes;
-            score.RegisterCityPropBreak(VehicleImpactSurface.Wood, 55f);
+            foreach (var frame in Dispatch(game)) yield return frame;
             var started = Time.time;
             while (Time.time - started < 3f) yield return null;
             Check(police.TryGetPursuer(0, out var behindWall) && behindWall.z < -230f &&
-                police.EscapeProgress > .4f && police.BustProgress == 0f,
-                "A solid wall blocks both pursuit and sight");
+                police.EscapeProgress > .4f && police.BustProgress == 0f && police.NextStarProgress == 0f,
+                "A solid wall blocks pursuit, sight and star progression");
             while (police.WantedLevel > 0 && Time.time - started < 6f) yield return null;
             Check(police.Escapes == priorEscapes + 1 && Time.time - started >= 4.8f,
                 "Remaining concealed for five seconds clears the chase");
