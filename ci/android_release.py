@@ -95,6 +95,14 @@ def audit_manifest(xml: str, expected_code: int) -> dict:
         raise ValueError("Google Play release requires target SDK 36 or newer")
     if app is None or app.get(ANDROID + "debuggable", "false") != "false":
         raise ValueError("Refusing to publish a debuggable application")
+    # Check the merged launcher, leaving SDK activities such as sign-in alone.
+    # Bundletool can print the Android enum numbers instead of the XML names.
+    launchers = [activity for activity in app.findall("activity")
+                 if any(c.get(ANDROID + "name") == "android.intent.category.LAUNCHER"
+                        for c in activity.findall("intent-filter/category"))]
+    if not launchers or any(a.get(ANDROID + "screenOrientation") not in
+                            {"userLandscape", "11", "sensorLandscape", "6"} for a in launchers):
+        raise ValueError("The game launcher must support both landscape orientations only")
     return dict(package=PACKAGE, versionCode=expected_code, versionName=root.get(ANDROID + "versionName"),
                 targetSdk=int(sdk.get(ANDROID + "targetSdkVersion")), minSdk=int(sdk.get(ANDROID + "minSdkVersion", "0")))
 

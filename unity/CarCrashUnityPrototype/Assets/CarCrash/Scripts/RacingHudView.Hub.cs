@@ -168,7 +168,8 @@ namespace CarCrash
             {
                 CoastGoal.Launch => $"Ramp ahead  /  Aim for {e.JumpSpeed} km/h or more",
                 CoastGoal.Trick => "Ramp ahead  /  Hit it at 35 km/h or more",
-                CoastGoal.Escape or CoastGoal.Heat => "Hit props to start a chase. Pull 65 m ahead to escape.",
+                CoastGoal.Heat => "Smash a prop. First star in 5s, then every 12s in sight.",
+                CoastGoal.Escape => "Smash a prop. Collect teal stars or hide for 5s to escape.",
                 _ => chapter<5 && count<6 ? $"Clear {6-count} more to open chapter {chapter+2}" : "Credits buy cars and upgrades in Garage"
             };
             FitLine(Label(info,tip,13,99,w-26,22,13,Mist),10).font=_mediumFont;

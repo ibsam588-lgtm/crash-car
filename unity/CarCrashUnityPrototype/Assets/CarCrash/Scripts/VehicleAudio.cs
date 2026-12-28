@@ -12,15 +12,19 @@ namespace CarCrash
         private ArcadeVehicleController _vehicle;
         private CrashScoring _scoring;
         private ElysianSoundtrack _settings;
+        private CarCrashHudInput _session;
         private AudioSource _engine;
         private AudioSource _engineLoad;
         private AudioSource _friction;
         private AudioSource _oneShots;
+        private AudioSource _wail, _yelp;
+        private AudioClip _wailLoop, _yelpLoop;
         private AudioClip _engineLoop;
         private AudioClip _engineLoadLoop;
         private AudioClip _tyres;
         private AudioClip _scrape;
         private AudioClip _boost;
+        private AudioClip _pickup;
         private float _scrapeUntil;
         private float _scrapeStrength;
         private float _nextImpact;
@@ -36,6 +40,13 @@ namespace CarCrash
             _engineLoad = CreateSource(true, 0f, 100);
             _friction = CreateSource(true, .19f, 115);
             _oneShots = CreateSource(false, .18f, 85);
+            _wail = CreateSource(true, 0f, 110);
+            _yelp = CreateSource(true, 0f, 105);
+            _wail.clip = _wailLoop = CreateSiren("Patrol wail", 2.5f, 930f, 320f);
+            _yelp.clip = _yelpLoop = CreateSiren("Patrol yelp", .4f, 1010f, 360f);
+            _pickup = CreateClip("Star pickup", .36f, 431, (t, mid, high) =>
+                .47f * Mathf.Sin(Tau * (680f * t + 1420f * t * t)) * Decay(t, 13f) +
+                .29f * Mathf.Sin(Tau * 1380f * t) * Decay(t - .063f, 15f) + .11f * high * Decay(t, 26f));
             _engineLoop = CreateClip("Player engine", 1f, 9, EngineSample, false);
             _engine.clip = _engineLoop;
             _engineLoadLoop = CreateClip("Loaded engine", 1f, 31, EngineLoadSample, false);
@@ -51,6 +62,8 @@ namespace CarCrash
             for (var i = 1; i < _impacts.Length; i++)
                 _impacts[i] = CreateImpact((VehicleImpactSurface)i);
         }
+
+        private void Start() => _session = FindFirstObjectByType<CarCrashHudInput>();
 
         private AudioSource CreateSource(bool loop, float spatialBlend, int priority)
         {
@@ -68,13 +81,21 @@ namespace CarCrash
 
         public void PlayImpact(VehicleImpactSurface surface, float speedKmh)
         {
-            if (!isActiveAndEnabled || !_settings.GameplayEffectsAllowed || Time.unscaledTime < _nextImpact) return;
+            if (!isActiveAndEnabled || _settings == null || !_settings.GameplayEffectsAllowed || Time.unscaledTime < _nextImpact) return;
             _playing = true;
             _nextImpact = Time.unscaledTime + .075f;
             var strength = Mathf.InverseLerp(5f, 115f, speedKmh);
             var clip = surface == VehicleImpactSurface.Default ? _impacts[(int)VehicleImpactSurface.Metal] : _impacts[(int)surface];
             _oneShots.pitch = Mathf.Lerp(1.18f, .84f, strength);
             _oneShots.PlayOneShot(clip, Mathf.Lerp(.12f, .79f, strength));
+        }
+
+        internal void PlayStarPickup()
+        {
+            if (!isActiveAndEnabled || _settings == null || !_settings.GameplayEffectsAllowed) return;
+            _playing = true;
+            _oneShots.pitch = 1f;
+            _oneShots.PlayOneShot(_pickup, .58f);
         }
 
         public void Scrape(float speedKmh)
@@ -88,14 +109,14 @@ namespace CarCrash
             var boosting = _vehicle != null && _vehicle.BoostActive;
             var startsBoost = boosting && !_boosting;
             _boosting = boosting;
-            if (!_settings.GameplayEffectsAllowed)
+            if (_settings == null || !_settings.GameplayEffectsAllowed || _vehicle == null)
             {
                 if (_playing) StopAudio();
                 return;
             }
 
             _playing = true;
-            if (_vehicle == null) return;
+            UpdateSiren();
 
             if (startsBoost)
             {
@@ -138,6 +159,60 @@ namespace CarCrash
             _friction.volume = Mathf.Lerp(_friction.volume, frictionVolume, response);
             if (_friction.volume > .012f && !_friction.isPlaying) _friction.Play();
             if (_friction.volume <= .012f && _friction.isPlaying) _friction.Stop();
+        }
+
+        private void UpdateSiren()
+        {
+            // One shared pair of loops keeps five patrols as quiet as one.
+            const float range = 65f;
+            var nearest = range * range;
+            var offset = Vector3.zero;
+            if (_session != null && _session.vehicle == _vehicle && _session.Phase == CarCrashHudInput.RunPhase.Driving)
+            {
+                var chase = _session.Competition;
+                var origin = transform.position;
+                for (int i = 0; i < chase.WantedLevel; i++)
+                {
+                    if (!chase.TryGetPursuer(i, out var position)) continue;
+                    var delta = position - origin;
+                    if (delta.sqrMagnitude >= nearest) continue;
+                    nearest = delta.sqrMagnitude;
+                    offset = delta;
+                }
+            }
+            if (nearest == range * range && _wail.volume == 0f && _yelp.volume == 0f) return;
+            var distance = Mathf.Sqrt(nearest);
+            var gain = .095f * Mathf.InverseLerp(range, 5f, distance);
+            var danger = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(22f, 8f, distance));
+            var pan = _session == null ? 0f : .75f * Vector3.Dot(_session.transform.right, offset.normalized);
+            var response = 1f - Mathf.Exp(-Time.unscaledDeltaTime * 9f);
+            MixSiren(_wail, gain * (1f - danger), pan, response);
+            MixSiren(_yelp, gain * danger, pan, response);
+        }
+
+        private static void MixSiren(AudioSource source, float gain, float pan, float response)
+        {
+            var volume = Mathf.Lerp(source.volume, gain, response);
+            source.panStereo = Mathf.Lerp(source.panStereo, pan, response);
+            if (volume < .001f && gain < .001f)
+            {
+                if (source.isPlaying) source.Stop();
+                source.volume = 0f;
+                return;
+            }
+            source.volume = volume;
+            if (!source.isPlaying) source.Play();
+        }
+
+        private static AudioClip CreateSiren(string name, float period, float center, float sweep)
+        {
+            // Integrate a smooth frequency sweep. Each period contains a whole
+            // number of carrier cycles, so both the pitch and waveform join cleanly.
+            return CreateClip(name, period, 0, (time, _, _) =>
+            {
+                float phase = Tau * center * time - sweep * period * Mathf.Sin(Tau * time / period);
+                return .57f * Mathf.Sin(phase) + .16f * Mathf.Sin(2f * phase) + .07f * Mathf.Sin(3f * phase);
+            }, false);
         }
 
         private static float TyreSlip(WheelCollider wheel)
@@ -227,6 +302,9 @@ namespace CarCrash
             _engineLoad.Stop();
             _friction.Stop();
             _oneShots.Stop();
+            _wail.Stop();
+            _yelp.Stop();
+            _wail.volume = _yelp.volume = _wail.panStereo = _yelp.panStereo = 0f;
             _engine.volume = _engineLoad.volume = _friction.volume = 0f;
         }
 
@@ -239,6 +317,9 @@ namespace CarCrash
             Destroy(_tyres);
             Destroy(_scrape);
             Destroy(_boost);
+            Destroy(_pickup);
+            Destroy(_wailLoop);
+            Destroy(_yelpLoop);
             foreach (var impact in _impacts) Destroy(impact);
         }
     }

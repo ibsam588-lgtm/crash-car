@@ -210,12 +210,14 @@ namespace CarCrashEditor
                         _step++;
                         break;
                     case 5:
-                        if (Time.time - _since < .2f) return;
+                        if (Time.time - _since < StreetCompetition.AlertSeconds - .1f) return;
+                        if (_game.Competition.WantedLevel == 0 && Time.time - _since < StreetCompetition.AlertSeconds + 1f) return;
                         Result.wanted = _game.Competition.WantedLevel;
                         var patrol = GameObject.Find("Patrol 1");
-                        Check(Result.wanted == 3 && patrol != null && GameObject.Find("Patrol 2") != null &&
-                            GameObject.Find("Patrol 3") != null, "Five prop smashes bring three police cars at wanted level three");
+                        Check(Result.wanted == 1 && patrol != null && GameObject.Find("Patrol 2") == null,
+                            "Five rapid smashes start one pursuit after the dispatch delay");
                         if (patrol != null) _patrolStart = patrol.transform.position;
+                        _since = Time.time;
                         _step++;
                         break;
                     case 6:

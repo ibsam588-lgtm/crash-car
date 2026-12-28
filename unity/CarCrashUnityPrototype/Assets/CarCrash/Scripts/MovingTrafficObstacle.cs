@@ -18,6 +18,8 @@ namespace CarCrash
 
         public bool IsReleased => _released;
         public bool IsPatrol { get; private set; }
+        internal bool PatrolRamming { get; set; }
+        internal bool RecoveringRam { get; private set; }
         public bool IsCruising => !_released && Time.time >= _launchAt;
         public float CurrentCruiseSpeed { get; private set; }
         private float _brakeUntil;
@@ -95,10 +97,10 @@ namespace CarCrash
         internal bool ResumeNudgedPatrol()
         {
             if (!IsPatrol || !Nudged || Time.time - _releasedAt < .85f ||
-                Time.time - _lastPushAt < .24f || _body.linearVelocity.sqrMagnitude > 36f ||
+                Time.time - _lastPushAt < .24f || (!RecoveringRam && _body.linearVelocity.sqrMagnitude > 36f) ||
                 Vector3.Dot(transform.up, Vector3.up) < .9f || _body.position.y > .32f)
                 return false;
-            _released = Nudged = false;
+            _released = Nudged = RecoveringRam = false;
             _deflection = default;
             _hull.sharedMaterial = _originalMaterial;
             velocity = _body.linearVelocity;
@@ -281,6 +283,22 @@ namespace CarCrash
             _deflection.Begin(_body, striker, normal, velocity.normalized * CurrentCruiseSpeed, closingSpeed, true);
         }
 
+        // Solve the bumper impact along the patrol's travel direction. A
+        // parking nudge alone would send the faster car skidding backwards.
+        internal void ReleaseAfterRam(Rigidbody driver, float closingSpeed, Vector3 normal)
+        {
+            var axis = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+            var approach = Vector3.Dot(velocity, axis);
+            ReleaseForNudge(driver, closingSpeed, normal);
+            RecoveringRam = true;
+            PatrolRamming = false;
+            var driverShare = driver.mass / (driver.mass + _body.mass);
+            var shared = approach - closingSpeed * driverShare;
+            var rebound = closingSpeed * .22f;
+            driver.linearVelocity += axis * (shared + rebound * (1f - driverShare) - Vector3.Dot(driver.linearVelocity, axis));
+            _body.linearVelocity += axis * (shared - rebound * driverShare - Vector3.Dot(_body.linearVelocity, axis));
+        }
+
         private float _lastPushAt;
         internal void PushAside(Rigidbody driver, ArcadeVehicleController controls)
         {
@@ -327,6 +345,7 @@ namespace CarCrash
 
         private void ResetAt(Vector3 position)
         {
+            PatrolRamming = RecoveringRam = false;
             Nudged = false;
             _deflection = default;
             GetComponent<TrafficCrashVisual>()?.RestoreDamage();

@@ -17,6 +17,7 @@ namespace CarCrash
         public int Hits { get; private set; }
         public float Damage { get; private set; }
         public int DamageRevision { get; private set; }
+        public int PatrolRams { get; private set; }
         public float PowerLoss => Mathf.SmoothStep(0f, .58f, Mathf.InverseLerp(65f, 100f, Damage));
         public bool PowerLimited => Damage > 65f;
         internal void RepairForRecovery()
@@ -139,6 +140,19 @@ namespace CarCrash
         {
             LastImpactScore = AwardCityPropPoints ? Streak.AddHit(Time.time, points) : points;
             Score += LastImpactScore;
+            LastImpactRealtime = Time.realtimeSinceStartup;
+        }
+
+        internal void RegisterPatrolRam(Vector3 point, float closingSpeedKmh)
+        {
+            if (SimulationPaused) return;
+            // VehicleImpactEffects handles the metal burst and audio on the
+            // player's collision callback. This hit never banks a smash combo.
+            RegisterDamage(point, closingSpeedKmh, Mathf.Clamp(closingSpeedKmh * .22f, 3f, 14f));
+            PatrolRams++;
+            LastImpactKmh = closingSpeedKmh;
+            LastImpactLabel = "Police ram";
+            LastImpactScore = LastChainDepth = 0;
             LastImpactRealtime = Time.realtimeSinceStartup;
         }
 

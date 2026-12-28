@@ -23,7 +23,7 @@ namespace CarCrash
             CoastGoal.Combo => $"Chain {Target} hits within 5s of each other",
             CoastGoal.Launch => $"Land a {Target} m jump from a ramp",
             CoastGoal.Trick => $"Land {Target} trick" + (Target > 1 ? "s" : "") + "  /  Tap Trick in the air",
-            CoastGoal.Heat => $"Reach wanted level {Target} by smashing objects",
+            CoastGoal.Heat => Target == 1 ? "Trigger a chase and earn your first star" : $"Stay in pursuit until you reach {Target} stars",
             CoastGoal.Escape => $"Escape the police {Target} time" + (Target > 1 ? "s" : ""),
             CoastGoal.Score => $"Score {Target} and finish",
             CoastGoal.Targets => $"Hit {Target} targets and finish",

@@ -99,6 +99,8 @@ namespace CarCrash
             var other = collision.rigidbody;
             var surface = ContactSurface(collision, closingSpeed);
             var traffic = other != null && other.TryGetComponent<TrafficImpactTarget>(out _);
+            bool policeRam = traffic && other.TryGetComponent<MovingTrafficObstacle>(out var mover) &&
+                (mover.PatrolRamming || mover.RecoveringRam);
             if (traffic)
             {
                 // A sideswipe has high relative speed but almost no compression. Reserve
@@ -115,7 +117,7 @@ namespace CarCrash
             if (other == null || (other.mass >= 36f && !traffic))
                 _scoring?.RegisterSceneryDamage(contact.point, closingSpeed);
             EmitImpact(traffic ? TrafficDeflection.ContactCenter(collision) : contact.point,
-                contact.normal, collision.relativeVelocity, speed, surface);
+                contact.normal, collision.relativeVelocity, speed, surface, policeRam);
         }
 
         private void ScrapeSparks(ContactPoint contact, Vector3 relativeVelocity)
@@ -158,7 +160,8 @@ namespace CarCrash
             if (speedKmh >= 14f) _audio.Scrape(speedKmh);
         }
 
-        public void EmitImpact(Vector3 point, Vector3 normal, Vector3 velocity, float speedKmh, VehicleImpactSurface surface = VehicleImpactSurface.Default)
+        public void EmitImpact(Vector3 point, Vector3 normal, Vector3 velocity, float speedKmh,
+            VehicleImpactSurface surface = VehicleImpactSurface.Default, bool policeRam = false)
         {
             if (speedKmh < 12f || (Time.unscaledTime - LastImpactRealtime < 0.17f && Vector3.Distance(point, _lastPoint) < 4f)) return;
             TotalBursts++;
@@ -176,18 +179,21 @@ namespace CarCrash
                 // the struck vehicle readable during slow motion.
                 var seam = Vector3.Cross(Vector3.up, normal).normalized;
                 if (seam.sqrMagnitude < .1f) seam = transform.right;
-                var count = Mathf.RoundToInt(Mathf.Lerp(9, 56, strength));
+                // The two bumpers can obscure a low-speed pursuit strike. Start
+                // the spray near the corners and carry it along with the car.
+                var count = Mathf.RoundToInt(Mathf.Lerp(9, 56, strength)) + (policeRam ? 18 : 0);
                 var drift = Vector3.ProjectOnPlane(velocity, normal) * .05f;
+                if (policeRam && _vehicle != null) drift += transform.forward * (_vehicle.ForwardSpeedKmh * .16f);
                 for (var i = 0; i < count; i++)
                 {
                     var side = seam * (Random.value < .5f ? 1f : -1f);
                     var heat = Random.value;
                     var spark = new ParticleSystem.EmitParams
                     {
-                        position = point + side * Random.Range(.08f, .82f) + Vector3.up * Random.Range(-.18f, .12f),
+                        position = point + side * Random.Range(policeRam ? .68f : .08f, .82f) + Vector3.up * Random.Range(-.18f, .12f),
                         velocity = drift + side * (Random.Range(3f, 12f) * (.6f + strength))
                             + normal * Random.Range(-2.4f, 4.8f) + Vector3.up * Random.Range(-1.3f, 3.8f),
-                        startSize = Mathf.Lerp(.012f, .031f, heat),
+                        startSize = Mathf.Lerp(.012f, .031f, heat) * (policeRam ? 1.55f : 1f),
                         startLifetime = Random.Range(.15f, .48f),
                         startColor = Color.Lerp(new Color(1f, .32f, .055f), new Color(1f, .91f, .67f), heat)
                     };
