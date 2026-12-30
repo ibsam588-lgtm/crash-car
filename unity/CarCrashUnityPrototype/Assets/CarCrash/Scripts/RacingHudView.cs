@@ -270,7 +270,7 @@ namespace CarCrash
                     ? "W  Drive     A / D  Steer     Q  Reverse\nSpace  Brake     B  Nitro     C  Camera\nM  City map     R  Unstuck     P  Pause"
                     : "W / Up            Accelerate\nA / D                Steer\nQ / Rev             Reverse\nS / Space          Brake\nB                        Nitro\nC                        Camera\nM                       City map\nR                        Unstuck";
             Label(panel.transform,controls,28,_compactWide ? 138 : 146,w-56,_compactWide ? 100 : 250,PixelFont(16,14),White);
-            Label(panel.transform,"Trick on ramps at 35+ km/h. A smash brings police in 5s. Each 12s in sight adds a star. Drive through a teal ring to lose one. Hide or pull 65 m ahead for 5s to escape.",28,h-139,w-56,60,13,Muted);
+            FitLine(Label(panel.transform,"Hit ramps at 35+ km/h. Police arrive 5s after a smash. Every 12s in sight adds a star. Leave red lanes to dodge rams. At 3+ stars, brake to dodge gunfire. Teal rings remove a star. Hide or pull 65 m ahead for 5s to escape.",28,h-153,w-56,76,14,Muted),11);
             ActionButton(panel.transform,"Close driving guide","Let's drive",26,h-72,w-52,48,()=>ShowHelp(false),Primary,Ink,16);
         }
 
@@ -898,9 +898,9 @@ namespace CarCrash
             if (_impact.alpha > 0)
             {
                 SetText(_impactTitle, course != null ? course.LastTarget : score.LastImpactLabel);
-                var rammed = course == null && score.LastImpactScore == 0 && score.LastImpactLabel == "Police ram";
-                _impactScore.color = rammed ? new Color32(255, 126, 105, 255) : CoastalHudTheme.Amber;
-                SetText(_impactScore, rammed ? $"Body {100f - score.Damage:0}%" :
+                var policeHit = course == null && score.LastImpactScore == 0 && score.LastImpactLabel is "Police ram" or "Police fire";
+                _impactScore.color = policeHit ? new Color32(255, 126, 105, 255) : CoastalHudTheme.Amber;
+                SetText(_impactScore, policeHit ? $"Body {100f - score.Damage:0}%" :
                     $"+{(course != null ? course.LastPoints : score.LastImpactScore):N0}");
                 var enter = Mathf.Clamp01(sinceImpact / .18f);
                 ((RectTransform)_impact.transform).anchoredPosition = new Vector2(8f * (1f - enter) * (1f - enter), (1f - _impact.alpha) * 5f);

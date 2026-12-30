@@ -156,6 +156,16 @@ namespace CarCrash
             LastImpactRealtime = Time.realtimeSinceStartup;
         }
 
+        // One armor-adjusted scuff per burst, without points or a camera kick.
+        internal void RegisterPatrolShot(Vector3 point)
+        {
+            if (SimulationPaused) return;
+            RegisterDamage(point, 25f, 4f);
+            LastImpactLabel = "Police fire";
+            LastImpactKmh = LastImpactScore = LastChainDepth = 0;
+            LastImpactRealtime = Time.realtimeSinceStartup;
+        }
+
         public void RegisterSceneryDamage(Vector3 point, float closingSpeedKmh)
         {
             if (SimulationPaused || closingSpeedKmh < 22f) return;

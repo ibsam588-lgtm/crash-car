@@ -25,6 +25,7 @@ namespace CarCrash
         private AudioClip _scrape;
         private AudioClip _boost;
         private AudioClip _pickup;
+        private AudioClip _policeWarning, _patrolShot;
         private float _scrapeUntil;
         private float _scrapeStrength;
         private float _nextImpact;
@@ -47,6 +48,12 @@ namespace CarCrash
             _pickup = CreateClip("Star pickup", .36f, 431, (t, mid, high) =>
                 .47f * Mathf.Sin(Tau * (680f * t + 1420f * t * t)) * Decay(t, 13f) +
                 .29f * Mathf.Sin(Tau * 1380f * t) * Decay(t - .063f, 15f) + .11f * high * Decay(t, 26f));
+            _policeWarning = CreateClip("Patrol warning", .34f, 90, (t, mid, high) =>
+                (.64f * Mathf.Sin(Tau * (950f * t + 380f * t * t)) + .11f * high) *
+                (Decay(t, 24f) + Decay(t - .14f, 24f)));
+            _patrolShot = CreateClip("Patrol shot", .32f, 1548, (t, mid, high) =>
+                .7f * Thud(t, 105f, 42f) + (1.32f * mid + 1.6f * high) * Decay(t, 52f) +
+                .6f * mid * Decay(t - .045f, 17f) + .22f * Mathf.Sin(Tau * 1540f * t) * Decay(t - .035f, 38f));
             _engineLoop = CreateClip("Player engine", 1f, 9, EngineSample, false);
             _engine.clip = _engineLoop;
             _engineLoadLoop = CreateClip("Loaded engine", 1f, 31, EngineLoadSample, false);
@@ -90,12 +97,16 @@ namespace CarCrash
             _oneShots.PlayOneShot(clip, Mathf.Lerp(.12f, .79f, strength));
         }
 
-        internal void PlayStarPickup()
+        internal void PlayStarPickup() => PlayCue(_pickup, .58f);
+        internal void PlayPoliceWarning() => PlayCue(_policeWarning, .4f);
+        internal void PlayPatrolShot() => PlayCue(_patrolShot, .52f);
+
+        private void PlayCue(AudioClip clip, float volume)
         {
             if (!isActiveAndEnabled || _settings == null || !_settings.GameplayEffectsAllowed) return;
             _playing = true;
             _oneShots.pitch = 1f;
-            _oneShots.PlayOneShot(_pickup, .58f);
+            _oneShots.PlayOneShot(clip, volume);
         }
 
         public void Scrape(float speedKmh)
@@ -318,6 +329,8 @@ namespace CarCrash
             Destroy(_scrape);
             Destroy(_boost);
             Destroy(_pickup);
+            Destroy(_policeWarning);
+            Destroy(_patrolShot);
             Destroy(_wailLoop);
             Destroy(_yelpLoop);
             foreach (var impact in _impacts) Destroy(impact);

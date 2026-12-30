@@ -35,7 +35,10 @@ namespace CarCrashEditor
             if (SessionState.GetBool(Active, false)) Attach();
         }
 
-        public static void Validate()
+        public static void Validate() => Begin(false);
+        public static void ValidateBursts() => Begin(true);
+
+        private static void Begin(bool bursts)
         {
             if (!Application.isBatchMode) throw new InvalidOperationException("Run patrol QA in a dedicated batch editor.");
             Directory.CreateDirectory("Builds/Validation");
@@ -48,6 +51,7 @@ namespace CarCrashEditor
             SessionState.SetFloat(Active + "Sound", AudioListener.volume);
             PlayerPrefs.SetInt(CarCrashHudInput.DrivingDemoSeenKey, 1);
             PlayerPrefs.SetInt("CarCrash.Vehicle", 0);
+            SessionState.SetBool(Active + "Bursts", bursts);
             SessionState.SetBool(Active, true);
             Attach();
             EditorApplication.isPlaying = true;
@@ -84,9 +88,11 @@ namespace CarCrashEditor
                 SessionState.EraseInt(Active + key);
             }
             PlayerPrefs.Save();
+            Time.captureFramerate = 0;
+            var suite = SessionState.GetBool(Active + "Bursts", false) ? "burst" : "contact";
             var result = new Report { passed = failure == null, checks = Checks.ToArray(), failure = failure };
-            File.WriteAllText("Builds/Validation/patrol-contact-qa.json", JsonUtility.ToJson(result, true));
-            Debug.Log("PATROL_CONTACT_QA_" + (result.passed ? "PASS " : "FAIL ") + JsonUtility.ToJson(result));
+            File.WriteAllText($"Builds/Validation/patrol-{suite}-qa.json", JsonUtility.ToJson(result, true));
+            Debug.Log($"PATROL_{suite.ToUpperInvariant()}_QA_" + (result.passed ? "PASS " : "FAIL ") + JsonUtility.ToJson(result));
             EditorApplication.Exit(result.passed ? 0 : 1);
         }
 
@@ -194,6 +200,100 @@ namespace CarCrashEditor
             }
         }
 
+        private static IEnumerable CheckBursts(CarCrashHudInput game, Rigidbody player)
+        {
+            // Simulate a player holding a steady lane at 54 km/h. Let the actual
+            // alert, escalation, flanking logic and physics choose every attack.
+            var police = game.Competition;
+            var score = game.scoring;
+            Time.captureFramerate = 30;
+            foreach (var response in new[] { "Hold lane", "Brake", "Cover" })
+            {
+                _stage = "Passenger / " + response;
+                game.vehicle.RecoverAt(new Vector3(-.85f, .14f, 25f), Quaternion.identity);
+                var began = Time.time;
+                while (Time.time - began < .4f) yield return null;
+                var initial = police.PatrolShots;
+                foreach (var frame in Dispatch(game)) yield return frame;
+                var lowHeatShot = false;
+                while (!police.GunThreat && Time.time - began < 42f)
+                {
+                    if (police.WantedLevel < StreetCompetition.GunnerLevel && police.PatrolShots != initial) lowHeatShot = true;
+                    KeepLane(player);
+                    yield return null;
+                }
+                Check(!lowHeatShot && police.GunThreat && police.WantedLevel == 3 && police.PatrolShots == initial,
+                    $"First warning at three stars, no early shots (level {police.WantedLevel}, at {player.position})");
+                var warning = Time.time;
+                var damage = score.DamageRevision;
+                var health = score.Damage;
+                var points = score.Score;
+                var hits = score.Hits;
+                var contacted = false;
+                while (Time.time - warning < .45f)
+                {
+                    KeepLane(player);
+                    contacted |= police.RamThreat;
+                    yield return null;
+                }
+                Check(police.AimProgress > .1f && police.PatrolShots == initial &&
+                    GameObject.Find("Patrol passenger") != null, "Passenger is visible before firing");
+                var brake = GameObject.Find("Brake pedal");
+                var press = new PointerEventData(EventSystem.current) { pointerId = 173 };
+                GameObject shield = null;
+                if (response == "Hold lane")
+                {
+                    var progress = police.AimProgress;
+                    game.PauseRun();
+                    var paused = Time.realtimeSinceStartup;
+                    while (Time.realtimeSinceStartup - paused < .3f) yield return null;
+                    Check(police.AimProgress == progress && police.PatrolShots == initial, "Pause freezes the windup");
+                    game.ResumeRun();
+                }
+                else if (response == "Brake")
+                    ExecuteEvents.Execute(brake, press, ExecuteEvents.pointerDownHandler);
+                else
+                {
+                    Check(police.TryGetPursuer(2, out var pos), "The flanking patrol is active");
+                    shield = new GameObject("QA cover", typeof(BoxCollider));
+                    shield.transform.position = (pos + player.position) * .5f + Vector3.up;
+                    shield.GetComponent<BoxCollider>().size = new Vector3(.1f, 3f, 10f);
+                    Physics.SyncTransforms();
+                }
+
+                var early = false;
+                while (police.GunThreat && Time.time - warning < 3f)
+                {
+                    if (response != "Brake") KeepLane(player);
+                    contacted |= police.RamThreat;
+                    early |= police.PatrolShots > initial && Time.time - warning < StreetCompetition.ShotWarning - .08f;
+                    yield return null;
+                }
+                if (shield != null) Object.Destroy(shield);
+                if (response == "Brake") ExecuteEvents.Execute(brake, press, ExecuteEvents.pointerUpHandler);
+                Check(!police.GunThreat && !contacted && !early, "Warnings never overlap a ram and give time to react");
+                if (response == "Hold lane")
+                    Check(police.PatrolShots == initial + 3 && score.DamageRevision == damage + 1 &&
+                        score.Damage > health && score.Damage <= health + 4.01f && score.Hits == hits && score.Score == points,
+                        "Three shots cause one armor-adjusted hit and no smash reward");
+                else
+                    Check(police.PatrolShots == initial && score.DamageRevision == damage, response + " prevents all shots and damage");
+
+                game.vehicle.RecoverAt(new Vector3(-230f, .18f, 560f), Quaternion.identity);
+                var escape = Time.time;
+                while (police.WantedLevel > 0 && Time.time - escape < 6f) yield return null;
+                Check(police.WantedLevel == 0 && !police.GunThreat && GameObject.Find("Patrol passenger") == null,
+                    "Escaping clears the passenger and pending attack");
+            }
+        }
+
+        private static void KeepLane(Rigidbody player)
+        {
+            player.linearVelocity = new Vector3(Mathf.Clamp((-.85f - player.position.x) * 2, -1, 1), player.linearVelocity.y, 15f);
+            player.rotation = Quaternion.identity;
+            player.angularVelocity = Vector3.zero;
+        }
+
         private static IEnumerator Run()
         {
             CarCrashHudInput game;
@@ -209,6 +309,12 @@ namespace CarCrashEditor
             var chassis = player.GetComponent<BoxCollider>();
             var score = game.scoring;
             var police = game.Competition;
+
+            if (SessionState.GetBool(Active + "Bursts", false))
+            {
+                foreach (var frame in CheckBursts(game, player)) yield return frame;
+                yield break;
+            }
 
             // Stage the driver on clear stretches of the same avenue. Contacts
             // must come from the physics simulation, never a scripted damage call.
@@ -354,11 +460,22 @@ namespace CarCrashEditor
                 var effects = game.vehicle.GetComponent<VehicleImpactEffects>();
                 var bursts = effects.TotalBursts;
                 var speed = player.linearVelocity.z;
+                var initialProgress = police.RamProgress;
+                while (Time.time - warning < .35f) yield return null;
+                var marker = GameObject.Find("Patrol charge lane")?.GetComponent<MeshRenderer>();
+                Check(marker != null && marker.enabled && marker.GetComponent<MeshFilter>().sharedMesh.vertexCount > 0 &&
+                    Vector3.Dot(marker.transform.forward, Vector3.forward) > .99f &&
+                    Mathf.Abs(marker.transform.position.x - player.position.x) < .65f &&
+                    police.RamProgress > initialProgress && police.RamProgress < 1f && tail.velocity.z > 5f,
+                    "The rolling patrol marks its approach and builds charge before committing");
+                var committed = false;
                 while (police.RamContacts == rams && Time.time - since < 9f)
                 {
+                    committed |= police.RamThreat && police.RamProgress == 1f && marker.enabled;
                     speed = player.linearVelocity.z;
                     yield return null;
                 }
+                Check(committed, "The marked lane reaches full charge before the bumper strike");
                 Check(police.RamContacts == rams + 1 && tail.Nudged && !tail.Body.isKinematic &&
                     Time.time - warning >= 1f && tail.Body.position.z < player.position.z &&
                     !Physics.GetIgnoreCollision(chassis, hull),
@@ -367,6 +484,8 @@ namespace CarCrashEditor
                     "The bumper strike pushes the driver forward, keeps the patrol rolling and produces one impact burst");
                 since = Time.time;
                 while (Time.time - since < .45f) yield return null;
+                Check(!marker.enabled && !police.RamThreat && police.RamProgress == 0f,
+                    "The lane and charge clear after contact");
                 Check(score.DamageRevision == damage + 1 && score.Hits == hits && score.Score == points,
                     "A police ram deals one damage event without awarding points or hits");
                 while (tail.Nudged && Time.time - since < 5f) yield return null;
@@ -394,14 +513,33 @@ namespace CarCrashEditor
                 player.linearVelocity = Vector3.forward * 15f;
                 while (!police.RamThreat && Time.time - since < 6f) yield return null;
                 Check(police.RamThreat, "A new chase can announce a second attack");
+                var warning = Time.time;
+                while (Time.time - warning < .2f) yield return null;
+                var marker = GameObject.Find("Patrol charge lane")?.GetComponent<MeshRenderer>();
+                Check(marker != null && marker.enabled, "The next approach draws a fresh lane");
+                var locked = marker.transform.position;
                 var position = player.position;
-                game.vehicle.RecoverAt(new Vector3(293.5f, .14f, position.z), Quaternion.identity);
+                // Move to the adjacent lane at speed. RecoverAt would freeze
+                // the wheels for 250 ms and cancel the ram as a stopped car.
+                player.position = new Vector3(293.5f, position.y, position.z);
+                player.rotation = Quaternion.identity;
+                Physics.SyncTransforms();
                 player.linearVelocity = Vector3.forward * 15f;
                 since = Time.time;
+                while (Time.time - since < .3f) yield return null;
+                Check(police.RamThreat && marker.enabled && Mathf.Abs(marker.transform.position.x - locked.x) < .1f &&
+                    marker.transform.position.z > locked.z + 1f && Mathf.Abs(locked.x - player.position.x) > 3f,
+                    "The warning moves down the original lane after the driver dodges sideways");
                 while (police.RamThreat && Time.time - since < 5f) yield return null;
                 Check(!police.RamThreat && police.RamContacts == before && score.DamageRevision == damage &&
                     police.TryGetPursuer(0, out var miss) && Mathf.Abs(miss.x - player.position.x) > 2f,
                     "The patrol misses the driver in the adjacent lane");
+                since = Time.time;
+                while (Time.time - since < .3f) yield return null;
+                Check(!marker.enabled && police.RamProgress == 0f && !police.RamThreat &&
+                    police.TryGetPursuer(0, out var recovering) && Mathf.Abs(recovering.x - locked.x) < .2f &&
+                    police.RamContacts == before && score.DamageRevision == damage,
+                    "The patrol holds its line after a miss without clipping the new lane or rearming");
                 game.vehicle.RecoverAt(new Vector3(-230f, .18f, 560f), Quaternion.identity);
                 since = Time.time;
                 while (police.WantedLevel > 0 && Time.time - since < 6f) yield return null;
