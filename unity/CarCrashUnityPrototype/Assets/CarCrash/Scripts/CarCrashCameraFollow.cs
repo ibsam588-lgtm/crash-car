@@ -22,18 +22,19 @@ namespace CarCrash
         private Camera _camera;
         private ArcadeVehicleController _vehicle;
         private VehicleGarage _garage;
-        private VehicleImpactEffects _effects;
         private Vector3 VehicleSize => _garage != null && _garage.Current != null ? _garage.Current.size : new Vector3(2.2f,1.3f,4.65f);
         private float _orbit = 38f;
         private Vector3 _pointer;
         private bool _orbitDragging;
-        private float _transitionUntil;
         private float _orbitDirection = 1f;
         private bool _autoOrbit = true;
         private bool _garageShowroom;
         private bool _returningFromGarage;
         private bool _snapToDrive;
         private Vector3 _lastDrivePosition;
+        private Vector3 _roadForward = Vector3.forward;
+        private float _framingSpeed;
+        private float _clearanceLimit, _holdClearanceUntil;
         private float _turnLead;
         private StreetCompetition _competition;
         private float _rearView, _holdWideUntil;
@@ -125,9 +126,11 @@ namespace CarCrash
                 _camera.ResetProjectionMatrix();
             }
             _orbitDragging = false;
-            _transitionUntil = Time.unscaledTime + 2f;
-            if (target != null) _vehicle = target.GetComponent<ArcadeVehicleController>();
-            if (target != null) { _garage = target.GetComponent<VehicleGarage>(); _effects = target.GetComponent<VehicleImpactEffects>(); }
+            if (target != null)
+            {
+                _vehicle = target.GetComponent<ArcadeVehicleController>();
+                _garage = target.GetComponent<VehicleGarage>();
+            }
         }
 
         public void RotateShowcase(float degrees)
@@ -154,11 +157,15 @@ namespace CarCrash
             RefreshShowcaseTraffic();
             _returningFromGarage = true;
         }
-        public void CycleView() => View = (DrivingView)(((int)View + 1) % 3);
+        public void CycleView()
+        {
+            View = (DrivingView)(((int)View + 1) % 3);
+            _holdClearanceUntil = 0f;
+        }
 
         private void LateUpdate()
         {
-            if (target == null || (!Showcasing && !_snapToDrive && Time.timeScale <= 0f && Time.unscaledTime > _transitionUntil)) return;
+            if (target == null || (!Showcasing && !_snapToDrive && Time.timeScale <= 0f)) return;
             var dt = Time.unscaledDeltaTime;
             var blend = 1f - Mathf.Exp(-followSharpness * dt);
             if (Showcasing)
@@ -178,7 +185,21 @@ namespace CarCrash
                 if (View != DrivingView.Bonnet) localOffset.z -= Mathf.Max(0,size.z-4.65f)*1.2f;
                 else localOffset.z = size.z*.32f;
             }
-            var speed = _vehicle != null ? Mathf.Clamp01(_vehicle.SpeedKmh / 200f) : 0f;
+            var travel = target.position - _lastDrivePosition;
+            _lastDrivePosition = target.position;
+            // The first countdown frame and recoveries need a fresh pose, even while paused.
+            var relocated = _snapToDrive || travel.sqrMagnitude > 12f * 12f;
+            _snapToDrive = false;
+            if (relocated)
+            {
+                _turnLead = _rearView = _holdWideUntil = _holdClearanceUntil = 0f;
+                blend = 1f;
+            }
+            // A crash can drop the speed in one physics tick. Ease the framing
+            // changes together so the lens doesn't surge forward at contact.
+            var roadSpeed = _vehicle != null ? Mathf.Clamp01(_vehicle.SpeedKmh / 200f) : 0f;
+            _framingSpeed = relocated ? roadSpeed : Mathf.Lerp(_framingSpeed, roadSpeed, 1f - Mathf.Exp(-6f * dt));
+            var speed = _framingSpeed;
             var chase = View == DrivingView.Chase;
             if (chase)
             {
@@ -203,45 +224,30 @@ namespace CarCrash
                 localOffset.z *= narrow;
                 localOffset.y *= Mathf.Lerp(1f, 1.28f, Mathf.InverseLerp(1.4f, .5f, _camera.aspect));
             }
-            // Keep the horizon level on ramps and after impacts. Carry the camera
-            // forward with the car so acceleration and reverse don't change the gap.
-            var forward = Vector3.ProjectOnPlane(target.forward, Vector3.up).normalized;
-            if (forward.sqrMagnitude < .5f) forward = Vector3.forward;
-            var desired = ClearCameraPosition(chase
-                ? target.position + Quaternion.LookRotation(forward) * localOffset
-                : target.TransformPoint(localOffset));
-            var travel = target.position - _lastDrivePosition;
-            _lastDrivePosition = target.position;
-            // The countdown runs with physics paused. Put the very first frame at
-            // the driving pose even if a slow scene load used the transition window.
-            var relocated = _snapToDrive || travel.sqrMagnitude > 12f * 12f;
-            _snapToDrive = false;
-            var previous = transform.position;
-            if (chase) previous += Vector3.ProjectOnPlane(travel, Vector3.up);
-            transform.position = relocated ? desired : ClearCameraPosition(Vector3.Lerp(previous, desired, blend));
-            var aim = target.position + target.forward * lookAhead + Vector3.up * 1.1f;
+            // All views ride with the car horizontally. Follow heading, not the
+            // chassis rocking on its suspension. Keep the last valid heading
+            // through a rollover instead of suddenly facing world north.
+            var planar = Vector3.ProjectOnPlane(target.forward, Vector3.up);
+            if (planar.sqrMagnitude > .12f && (relocated || target.up.y > .1f))
+                _roadForward = planar.normalized;
+            var forward = _roadForward;
+            var desired = target.position + Quaternion.LookRotation(forward) * localOffset;
+            var previous = transform.position + Vector3.ProjectOnPlane(travel, Vector3.up);
+            transform.position = ClearCameraPosition(Vector3.Lerp(previous, desired, blend));
+            var aim = target.position + forward * lookAhead + Vector3.up * 1.1f;
             if (chase)
             {
                 var steering = _vehicle != null ? _vehicle.CurrentSteer * Mathf.Clamp01(_vehicle.ForwardSpeedKmh / 48f) : 0f;
-                _turnLead = relocated ? 0f : Mathf.Lerp(_turnLead, steering, 1f - Mathf.Exp(-5f * dt));
+                _turnLead = Mathf.Lerp(_turnLead, steering, 1f - Mathf.Exp(-5f * dt));
                 var road = forward * Mathf.Min(lookAhead, 4.2f + speed * 2.8f)
                     + Vector3.Cross(Vector3.up, forward) * (_turnLead * 1.35f);
                 aim = target.position + road + Vector3.up * (.57f + Mathf.Max(0, size.y - 1.4f) * .32f);
                 aim -= forward * (_rearView * 3.6f);
             }
-            LookAt(aim, relocated ? 1f : blend);
+            LookAt(aim, blend);
             var boost = _vehicle != null && _vehicle.BoostActive ? 6f : 0f;
             _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, 54f + speed * (chase ? 9f : 12f) + boost,
                 relocated ? 1f : 1f - Mathf.Exp(-4.2f * dt));
-
-            var sinceImpact = scoring != null ? Time.realtimeSinceStartup - scoring.LastImpactRealtime : 10f;
-            if (_effects != null) sinceImpact = Mathf.Min(sinceImpact,Time.unscaledTime-_effects.LastImpactRealtime);
-            if (sinceImpact < 0f || sinceImpact > 0.52f) return;
-            var decay = 1f - sinceImpact / 0.52f;
-            var impactSpeed = Mathf.Max(scoring != null ? scoring.LastImpactKmh : 0f,_effects != null ? _effects.LastImpactKmh : 0f);
-            var strength = Mathf.Clamp01(impactSpeed / 150f) * 0.22f * decay;
-            transform.position += new Vector3(Mathf.Sin(Time.unscaledTime * 67f), Mathf.Cos(Time.unscaledTime * 83f) * 0.55f, 0f) * strength;
-            transform.position = ClearCameraPosition(transform.position);
         }
 
         private void UpdateShowcase(float dt, float blend)
@@ -381,6 +387,19 @@ namespace CarCrash
                 // Player, traffic and detached bodywork should not pull the camera in.
                 if (hit.collider.attachedRigidbody != null || hit.collider.transform.IsChildOf(target)) continue;
                 clearance = Mathf.Min(clearance, Mathf.Max(0.55f, hit.distance - 0.1f));
+            }
+            if (!Showcasing && View != DrivingView.Bonnet)
+            {
+                // At a wall edge the cast can alternate between blocked and open.
+                // Shorten the boom immediately, then require a clear interval
+                // before easing back out. Never delay an inward correction.
+                if (clearance < distance)
+                {
+                    _clearanceLimit = Time.unscaledTime < _holdClearanceUntil
+                        ? Mathf.Min(_clearanceLimit, clearance) : clearance;
+                    _holdClearanceUntil = Time.unscaledTime + .12f;
+                }
+                if (Time.unscaledTime < _holdClearanceUntil) clearance = Mathf.Min(clearance, _clearanceLimit);
             }
             return origin + delta / distance * clearance;
         }
