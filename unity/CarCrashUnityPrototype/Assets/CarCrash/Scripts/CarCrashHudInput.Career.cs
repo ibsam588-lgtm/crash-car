@@ -93,7 +93,8 @@ namespace CarCrash
         public static int FreeDriveReward(int hits, int score, int tricks, float metres, int busts, int escapes) =>
             Mathf.Clamp(hits * 8 + score / 100 + tricks * 50 + (int)(metres / 40) - busts * 25, 0, 1000) + escapes;
 
-        public string Earnings => $"+{DriveCoins:N0} CR" + (DailyCoins > 0 ? $"  /  Daily +{DailyCoins} included" : "");
+        internal static string Credits(int amount) => amount == 1 ? "1 credit" : $"{amount:N0} credits";
+        public string Earnings => "+" + Credits(DriveCoins) + (DailyCoins > 0 ? $" ({DailyCoins} daily bonus included)" : "");
 
         private void ResumeProgress()
         {

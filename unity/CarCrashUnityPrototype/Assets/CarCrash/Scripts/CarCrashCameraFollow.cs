@@ -39,6 +39,11 @@ namespace CarCrash
         private StreetCompetition _competition;
         private float _rearView, _holdWideUntil;
         private float _garageDisplayAngle;
+        private Rect? _stylePreview;
+        private float _zoom, _detailHeading;
+        private bool _inspectPart;
+        private Vector3 _detailPoint, _detailTarget;
+        private float _detailRadius;
         private (float orbit, float direction, bool automatic, float fieldOfView) _roadShowcase;
         private readonly RaycastHit[] _obstructions = new RaycastHit[64];
         private readonly List<Renderer> _showcaseHiddenTraffic = new();
@@ -137,11 +142,52 @@ namespace CarCrash
         {
             _autoOrbit = false;
             _orbit += degrees;
+            if (_inspectPart) _orbit = Mathf.Clamp(_orbit, _detailHeading - 38f, _detailHeading + 38f);
+        }
+
+        internal void FrameStyle(Rect? preview, GarageUpgrade part = GarageUpgrade.Wheels, bool detail = false)
+        {
+            _stylePreview = preview;
+            _inspectPart = preview.HasValue && detail;
+            if (!preview.HasValue)
+            {
+                _zoom = 0f;
+                _orbit = 38f;
+                _autoOrbit = true;
+                return;
+            }
+            var ride = _garage.Current;
+            var size = ride.size;
+            var wheels = part is GarageUpgrade.Wheels or GarageUpgrade.RimFinish or GarageUpgrade.Sidewalls;
+            var lights = part is GarageUpgrade.Headlights or GarageUpgrade.AuxiliaryLights;
+            var rear = part == GarageUpgrade.BodyKit && !GarageCustomization.IsUtility(ride.id) && _garage.GetUpgrade(part) == 2;
+            _autoOrbit = false;
+            _detailHeading = wheels ? 80f : lights ? 12f : rear ? 150f : part == GarageUpgrade.WindowTint ? 70f : 32f;
+            _orbit = detail ? _detailHeading : wheels ? 59f : lights ? 21f : _detailHeading;
+            var center = GarageShowroom.FloorPosition + Vector3.up * (size.y * .5f + .04f);
+            _detailTarget = center;
+            _detailRadius = size.x * (lights ? .46f : .56f);
+            if (wheels)
+            {
+                // Imported models disagree on left/right. Inspect the face
+                // nearest the camera on the positive X side of the stand.
+                var hub = ride.wheelCenters[0].x > ride.wheelCenters[1].x ? ride.wheelCenters[0] : ride.wheelCenters[1];
+                hub.x = Mathf.Max(hub.x, size.x * .47f);
+                _detailTarget = target.TransformPoint(hub);
+                _detailRadius = ride.wheelRadius * 1.75f;
+            }
+            else if (part == GarageUpgrade.WindowTint)
+                _detailTarget += new Vector3(size.x * .34f, size.y * .2f, 0);
+            else
+                _detailTarget += new Vector3(0, rear ? size.y * .2f : part == GarageUpgrade.BodyKit ? -size.y * .18f : 0,
+                    size.z * (rear ? -.41f : .41f));
+            if (_zoom < .001f) _detailPoint = _detailTarget;
         }
 
         internal void SetGarageShowroom(bool enabled)
         {
             if (_garageShowroom == enabled) return;
+            if (!enabled) FrameStyle(null);
             _garageShowroom = enabled;
             _orbitDragging = false;
             if (enabled)
@@ -253,7 +299,7 @@ namespace CarCrash
         private void UpdateShowcase(float dt, float blend)
         {
             var portrait = _camera.aspect < 1.4f;
-            var garagePreview = _garageShowroom ? GaragePreview(portrait) : default;
+            var garagePreview = _garageShowroom ? _stylePreview ?? GaragePreview(portrait) : default;
             if (Input.GetMouseButtonDown(0))
             {
                 var overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
@@ -266,8 +312,7 @@ namespace CarCrash
             if (!Input.GetMouseButton(0)) _orbitDragging = false;
             if (_orbitDragging)
             {
-                _autoOrbit = false;
-                _orbit += (Input.mousePosition.x - _pointer.x) * 0.22f;
+                RotateShowcase((Input.mousePosition.x - _pointer.x) * 0.22f);
                 _pointer = Input.mousePosition;
             }
             else if (_autoOrbit)
@@ -363,6 +408,15 @@ namespace CarCrash
                 distance = Mathf.Max(distance, Vector3.Dot(radial, point) + fit);
             }
             var focus = GarageShowroom.FloorPosition + Vector3.up * (size.y * .5f + .04f);
+            if (_stylePreview.HasValue)
+            {
+                // Approach the part only once the camera faces its side of the car.
+                var facing = 1f - Mathf.InverseLerp(38f, 80f, Mathf.Abs(Mathf.DeltaAngle(_garageDisplayAngle, _detailHeading)));
+                _zoom = Mathf.Lerp(_zoom, _inspectPart ? facing : 0f, blend);
+                _detailPoint = Vector3.Lerp(_detailPoint, _detailTarget, blend);
+                focus = Vector3.Lerp(focus, _detailPoint, _zoom);
+                distance = Mathf.Lerp(distance, _detailRadius / Mathf.Min(horizontal, vertical), _zoom);
+            }
             transform.SetPositionAndRotation(focus + radial * distance, Quaternion.LookRotation(-radial, Vector3.up));
             _camera.fieldOfView = fov;
             _camera.ResetProjectionMatrix();

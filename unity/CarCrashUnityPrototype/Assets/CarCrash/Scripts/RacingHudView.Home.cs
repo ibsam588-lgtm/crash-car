@@ -38,7 +38,7 @@ namespace CarCrash
             }
             Utility("Home settings",right-size,top,RacingHudGraphic.Symbol.Sliders,()=>ShowSettings(true));
             Utility("Home driving guide",right-2*size-6,top,RacingHudGraphic.Symbol.Guide,()=>ShowHelp(true));
-            var cashWidth = Mathf.Min(136, right - 2*size - 12 - x - Mathf.Min(w*.42f,151) - 6);
+            var cashWidth = Mathf.Min(178, right - 2*size - 12 - x - Mathf.Min(w*.42f,151) - 6);
             _homeCoins = FitLine(Label(root,"",right - 2*size - 12 - cashWidth,top,cashWidth,44,
                 17,CoastalHudTheme.Amber,TextAnchor.MiddleRight),11);
             var heroY = tight ? _height - 175 : _height - 212;
@@ -111,7 +111,7 @@ namespace CarCrash
             _shownTime = CityLightingRig.CurrentTime;
             SetText(_homeRide,current?.displayName.ToUpperInvariant() ?? "ROADBREAKER GT");
             SetText(_homeClass,current?.category.ToUpperInvariant() ?? "PERFORMANCE COUPE");
-            SetText(_homeCoins,$"{CoastWallet.Balance:N0}  CR");
+            SetText(_homeCoins,CarCrashHudInput.Credits(CoastWallet.Balance));
             var id = CoastCareer.Recommended;
             SetText(_homeChapter,CoastCareer.Done(id) ? "All 60 missions complete" :
                 $"Chapter {id / 10 + 1:00}    /    {CoastCareer.Event(id).Title}");

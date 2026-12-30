@@ -38,7 +38,7 @@ namespace CarCrash
         private readonly List<Wheel> _wheels = new();
         private readonly List<Material> _materials = new();
         private readonly Dictionary<Material, Material> _lampCopies = new();
-        private readonly Mesh[] _rimMeshes = new Mesh[4], _sidewallMeshes = new Mesh[3];
+        private readonly Mesh[] _rimMeshes = new Mesh[GarageCustomization.WheelCount], _sidewallMeshes = new Mesh[3];
         private MaterialPropertyBlock _block;
         private int _colorProperty, _emission, _metal, _gloss;
 

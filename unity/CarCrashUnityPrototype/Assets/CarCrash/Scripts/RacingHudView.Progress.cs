@@ -10,6 +10,7 @@ namespace CarCrash
         private RectTransform _chaseClock;
         private Image _chaseFill;
         private Text _raceRank, _careerHeadline, _careerDetails, _careerPoints, _careerAdvice;
+        private Text _careerCreditHint;
 
         private void BuildLiveProgress(Transform root, float center, float width, float top)
         {
@@ -148,8 +149,8 @@ namespace CarCrash
             if (_session.DailyPaid) return "Challenge complete  /  Already paid today";
             if (finished) return $"{task.Title}  /  Complete";
             return _session.Phase == CarCrashHudInput.RunPhase.Paused
-                ? "Goal met  /  End drive to collect 200 CR"
-                : "Goal met  /  Pause and end drive for +200 CR";
+                ? "Goal met  /  End drive for 200 credits"
+                : "Goal met  /  Pause and end drive for 200 credits";
         }
 
         private float _repairHintUntil;
@@ -218,11 +219,14 @@ namespace CarCrash
             var panel=Shape(_careerReport.transform,"Mission summary",(_width-w)/2,(_height-h)/2,w,h,
                 RacingHudGraphic.Shape.Panel,NightPanel).transform;
             var inner=w-40;
-            _careerHeadline=FitLine(Label(panel,"",20,20,inner,43,29,Accent),17);
-            _careerDetails=FitLine(Label(panel,"",20,67,inner,35,19,Frost),13);
-            Rule(panel,20,111,inner);
-            _careerPoints=FitLine(Label(panel,"",20,122,inner,52,32,CoastalHudTheme.Amber),15);
-            _careerAdvice=FitLine(Label(panel,"",20,182,inner,48,16,Mist),11);
+            var scale=(h-170f)/260f;
+            _careerHeadline=FitLine(Label(panel,"",20,20*scale,inner,43*scale,29,Accent),17);
+            _careerDetails=FitLine(Label(panel,"",20,67*scale,inner,35*scale,19,Frost),13);
+            Rule(panel,20,111*scale,inner);
+            _careerPoints=FitLine(Label(panel,"",20,122*scale,inner,52*scale,32,CoastalHudTheme.Amber),15);
+            _careerAdvice=FitLine(Label(panel,"",20,174*scale,inner,46*scale,16,Mist),11);
+            _careerCreditHint=FitLine(Label(panel,"Spend credits on cars and upgrades in the Garage.",
+                20,223*scale,inner,24*scale,15,Accent),11);
             HubButton(panel,"Return to career","Career map",20,h-170,inner,52,
                 ()=>LeaveCompletedRun(_session.ReturnToCareer),true);
             HubButton(panel,"Retry career","Retry",20,h-109,inner,43,_session.RestartRun);
@@ -255,9 +259,10 @@ namespace CarCrash
                 CoastGoal.Podium => $"Position   P{value}   /   Top {e.Target}",
                 _ => $"Points   {progress}"
             };
-            var detail = _session.GoalAchieved ? $"Balance   /   {CoastWallet.Balance:N0} CR" :
+            var detail = _session.GoalAchieved ? $"Balance   /   {CarCrashHudInput.Credits(CoastWallet.Balance)}" :
                 _session.CareerSprint && _session.Mission.TimedOut ? "Deadline missed   •   Retry to beat the clock" : e.Objective;
             SetText(_careerAdvice, stats + "\n" + detail);
+            _careerCreditHint.gameObject.SetActive(_session.GoalAchieved);
         }
     }
 }

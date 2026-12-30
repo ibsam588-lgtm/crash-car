@@ -21,7 +21,8 @@ namespace CarCrash
 
     public static class GarageCustomization
     {
-        private static readonly string[] Wheels = { "Factory", "Split spoke", "Turbine", "Beadlock" };
+        private static readonly string[] Wheels = { "Factory", "Split spoke", "Turbine", "Beadlock", "Mesh" };
+        internal static int WheelCount => Wheels.Length;
         private static readonly string[] RimFinishes = { "Factory", "Graphite", "Brushed alloy", "Bronze" };
         private static readonly string[] Sidewalls = { "Factory", "Whitewall", "Coral pinstripe" };
         private static readonly string[] Headlights = { "Factory", "Warm halogen", "Ice white LED", "Rally beam" };

@@ -515,14 +515,24 @@ namespace CarCrash
             Hud.RefreshCustomization();
         }
 
-        public void StepGarageUpgrade(GarageUpgrade upgrade, int direction)
+        internal void PreviewStyle(GarageUpgrade? upgrade, int option)
+        {
+            if (Phase != RunPhase.Showroom || Garage?.Current == null || !Hud.CustomizationVisible) return;
+            if (!upgrade.HasValue)
+            {
+                if (PaintUnlocked(option)) ApplyPaint(option);
+            }
+            else if (Garage.PreviewUpgrade(upgrade.Value, option) && upgrade is GarageUpgrade.PaintFinish or GarageUpgrade.Livery)
+                ApplyPaint(PaintIndex);
+        }
+
+        internal void FinishStyle(bool save)
         {
             if (Phase != RunPhase.Showroom || Garage?.Current == null) return;
-            var options = GarageCustomization.Options(Garage.Current.id, upgrade);
-            if (options.Count < 2) return;
-            var next = (Garage.GetUpgrade(upgrade) + (direction < 0 ? -1 : 1) + options.Count) % options.Count;
-            if (Garage.SetUpgrade(upgrade, next) && upgrade is GarageUpgrade.PaintFinish or GarageUpgrade.Livery)
-                ApplyPaint(PaintIndex);
+            // A rental can expire during a preview. Saving cosmetics never grants driving access.
+            Garage.FinishStyle(save, PaintIndex);
+            RestoreVehiclePaint();
+            Hud.RefreshPaint();
         }
 
         private void RestoreVehiclePaint()

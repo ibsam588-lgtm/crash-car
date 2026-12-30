@@ -94,6 +94,12 @@ namespace CarCrashEditor
                             var wheels=_session.vehicle.GetComponentsInChildren<WheelCollider>();
                             Check(wheels.Length==4 && _session.vehicle.frontLeftVisual!=null && _session.vehicle.rearRightVisual!=null,
                                 "All four physical wheels bind to the selected model: "+spec.id);
+                            _session.vehicle.SendMessage("LateUpdate");
+                            var hubs = new[] { _session.vehicle.frontLeftVisual, _session.vehicle.frontRightVisual,
+                                _session.vehicle.rearLeftVisual, _session.vehicle.rearRightVisual };
+                            for (var i = 0; i < hubs.Length; i++)
+                                Check(Vector3.Distance(_session.vehicle.transform.InverseTransformPoint(hubs[i].position),
+                                    spec.wheelCenters[i]) < .002f, $"Showroom wheel {i} sits at the model hub for {spec.id}");
                         }
                         CheckEditionHardware("police", "Patrol lightbar plinth");
                         CheckEditionHardware("velocity", "Velocity RS carbon aerofoil");
@@ -280,22 +286,53 @@ namespace CarCrashEditor
                     PlayerPrefs.DeleteKey(key);
                 }
 
+            static void Choose(string button) => GameObject.Find(button).GetComponent<Button>().onClick.Invoke();
+            var paintKey = GarageCustomization.PaintKey(garage.vehicles[pickup].id);
+            var wheelsKey = GarageCustomization.UpgradeKey(garage.vehicles[pickup].id, GarageUpgrade.Wheels);
+            TuningPreferences[paintKey] = (PlayerPrefs.HasKey(paintKey), PlayerPrefs.GetInt(paintKey));
             _session.SelectVehicle(pickup);
-            GameObject.Find("Customize ride").GetComponent<Button>().onClick.Invoke();
+            var originalPaint = _session.PaintIndex;
+            var newPaint = (originalPaint + 1) % 5;
+            Choose("Customize ride");
+            Choose("Style choice 1.5");
+            Check(HasWheelFaces(garage, "Mesh") && !PlayerPrefs.HasKey(wheelsKey),
+                "Mesh rims preview on all four wheels without changing stored options");
+            Choose("Part detail view");
+            Choose("Full car view");
+            Choose("Reset style tab");
+            Check(garage.GetUpgrade(GarageUpgrade.Wheels) == 0, "Reset restores the factory wheels");
+            Choose("Style choice 1.5");
+            Choose("Customize Body");
+            Choose("Style choice 4." + (newPaint + 1));
+            if (!CarCrashHudInput.PaintUnlocked(5)) Choose("Style choice 4.6");
+            _session.Hud.SendMessage("RebuildLayout");
+            Check(_session.Hud.CustomizationVisible && GameObject.Find("Style choice 4.1") != null &&
+                HasWheelFaces(garage, "Mesh"), "Rebuilding the layout preserves the open Body tab and wheel preview");
+            Check(_session.PaintIndex == newPaint && garage.GetPaint(originalPaint) == originalPaint,
+                "Paint is previewed without changing the stored paint or bypassing the gold unlock");
+            Choose("Discard style");
+            Check(!_session.Hud.CustomizationVisible && !PlayerPrefs.HasKey(wheelsKey) &&
+                garage.GetUpgrade(GarageUpgrade.Wheels) == 0 && _session.PaintIndex == originalPaint,
+                "Cancel restores the previous wheels and paint across tabs");
+
+            Choose("Customize ride");
             Check(_session.Hud.CustomizationVisible && GameObject.Find("Customize Wheels") != null,
                 "The live garage opens its wheel, light, and body options");
-            GameObject.Find("Next upgrade choice 1").GetComponent<Button>().onClick.Invoke();
+            Choose("Style choice 1.2");
             Check(garage.GetUpgrade(GarageUpgrade.Wheels) == 1 && HasWheelFaces(garage, "Split spoke"),
                 "Pickup wheel selection replaces all four visible faces with split spokes");
             GameObject.Find("Customize Lights").GetComponent<Button>().onClick.Invoke();
-            GameObject.Find("Next upgrade choice 1").GetComponent<Button>().onClick.Invoke();
+            Choose("Style choice 1.2");
             Check(garage.GetUpgrade(GarageUpgrade.Headlights) == 1 && garage.HeadlightColor.r > garage.HeadlightColor.b &&
                 garage.TryGetHeadlightLenses(out var left, out var right) && left.x < -.1f && right.x > .1f,
                 "Warm headlight selection uses the vehicle's separate front lens positions");
             GameObject.Find("Customize Body").GetComponent<Button>().onClick.Invoke();
-            GameObject.Find("Next upgrade choice 3").GetComponent<Button>().onClick.Invoke();
+            Choose("Style choice 4." + (newPaint + 1));
+            Choose("Style choice 3.2");
             Check(garage.GetUpgrade(GarageUpgrade.Livery) == 1, "The Body tab applies the first custom racing stripe");
-            GameObject.Find("Close ride customization").GetComponent<Button>().onClick.Invoke();
+            Choose("Close ride customization");
+            Check(!_session.Hud.CustomizationVisible && PlayerPrefs.GetInt(paintKey, -1) == newPaint &&
+                PlayerPrefs.GetInt(wheelsKey) == 1, "Saving commits the wheel choice and paint for this pickup");
             GameObject.Find("Compare car").GetComponent<Button>().onClick.Invoke();
 
             _session.SelectVehicle(monster);
@@ -323,7 +360,7 @@ namespace CarCrashEditor
 
             _session.SelectVehicle(pickup);
             Check(HasWheelFaces(garage, "Split spoke") && garage.GetUpgrade(GarageUpgrade.Headlights) == 1 &&
-                garage.GetUpgrade(GarageUpgrade.Livery) == 1,
+                garage.GetUpgrade(GarageUpgrade.Livery) == 1 && _session.PaintIndex == newPaint,
                 "Pickup options reload when the model is reinstantiated");
             RestoreTuningPreferences();
         }

@@ -74,7 +74,7 @@ namespace CarCrash
             var w=width-32;
             var title=_page==Page.Quick ? "Quick play" : _page==Page.Career ? "Career" : _page==Page.Rewards ? "Daily rewards" : "Wi-Fi race";
             FitLine(Label(parent,title,16,14,w*.54f,38,27,Frost),16);
-            FitLine(Label(parent,$"{CoastWallet.Balance:N0} CR",16+w*.53f,11,w*.47f-52,40,16,
+            FitLine(Label(parent,CarCrashHudInput.Credits(CoastWallet.Balance),16+w*.53f,11,w*.47f-52,40,16,
                 CoastalHudTheme.Amber,TextAnchor.MiddleRight),11);
             HubButton(parent,"Close events","X",w-27,11,44,42,()=>CloseHub());
             Rule(parent,16,64,w);
@@ -152,8 +152,8 @@ namespace CarCrash
             var infoY=84+row*2;
             var info=Shape(t,"Mission details",0,infoY,w,h-64-infoY,RacingHudGraphic.Shape.Panel,GarageSlate).transform;
             var route=e.Course ? "   /   "+ImpactCourse.Catalog[e.Route].Name : "";
-            FitLine(Label(info,e.Mode.ToUpperInvariant()+route,13,8,w-115,24,13,Accent),10);
-            FitLine(Label(info,CoastCareer.Done(e.Index) ? "Cleared" : $"+{e.Reward} CR",w-110,8,97,24,15,
+            FitLine(Label(info,e.Mode.ToUpperInvariant()+route,13,8,w-140,24,13,Accent),10);
+            FitLine(Label(info,CoastCareer.Done(e.Index) ? "Cleared" : $"+{e.Reward:N0} credits",w-124,8,111,24,15,
                 CoastalHudTheme.Amber,TextAnchor.MiddleRight),10);
             FitLine(Label(info,e.Title,13,34,w-26,34,25,Frost),14);
             FitLine(Label(info,e.Objective,13,69,w-26,28,16,Frost),11).font=_mediumFont;
@@ -191,11 +191,11 @@ namespace CarCrash
                 FitLine(Label(tile.transform,$"{200+i*50}",0,0,step,51,15,i+1==streak ? Ink : Frost,TextAnchor.MiddleCenter),10);
             }
             var claim=CoastDaily.CanClaim(day);
-            HubButton(t,"Claim daily",claim ? $"Claim {CoastDaily.Prize(day)} CR" :
-                _claimed>0 ? $"+{_claimed} CR   /   Claimed" : "Claimed today",0,97,w,49,()=>{
+            HubButton(t,"Claim daily",claim ? $"Claim {CoastDaily.Prize(day)} credits" :
+                _claimed>0 ? $"Claimed {_claimed} credits" : "Claimed today",0,97,w,49,()=>{
                     _claimed=CoastDaily.Claim(CoastDaily.Today);DrawHub();RefreshHome();
                 },claim).interactable=claim;
-            FitLine(Label(t,"ONE DRIVE    /    +200 CR EACH",0,160,w,27,14,Accent),11);
+            FitLine(Label(t,"ONE DRIVE    /    +200 CREDITS EACH",0,160,w,27,14,Accent),11);
             var rh=(h-221)/3;
             for(int i=0;i<3;i++)
             {
