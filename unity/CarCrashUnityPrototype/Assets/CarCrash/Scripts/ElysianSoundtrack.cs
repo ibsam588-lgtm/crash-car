@@ -8,9 +8,11 @@ namespace CarCrash
         public const string EffectsPreferenceKey = "CarCrash.EffectsEnabled";
 
         private static ElysianSoundtrack _instance;
-        private AudioSource _source;
+        private AudioSource _coast, _chase;
         private bool _started;
         private bool _appPaused;
+        private float _blend, _level = .32f;
+        private double _startTime;
 
         public bool MusicEnabled { get; private set; }
         public bool EffectsEnabled { get; private set; }
@@ -27,19 +29,48 @@ namespace CarCrash
         {
             DontDestroyOnLoad(gameObject);
             EffectsEnabled = PlayerPrefs.GetInt(EffectsPreferenceKey, 1) == 1;
-#if !UNITY_IOS || UNITY_EDITOR
             // Start the local Windows player with music muted. Respect an explicit
             // choice on later launches and keep effects independent.
             int musicDefault = Application.platform == RuntimePlatform.WindowsPlayer ? 0 : 1;
             MusicEnabled = PlayerPrefs.GetInt(PreferenceKey, musicDefault) == 1;
-            _source = gameObject.AddComponent<AudioSource>();
-            _source.clip = Resources.Load<AudioClip>("Audio/ArcadeRush");
-            _source.playOnAwake = false;
-            _source.spatialBlend = 0f;
-            _source.loop = true;
-            _source.volume = .43f;
+            _coast = CreateTrack("CoastlineOverdrive");
+            _chase = CreateTrack("ChaseVelocity");
             RefreshPlayback();
-#endif
+        }
+
+        private AudioSource CreateTrack(string track)
+        {
+            var source = gameObject.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.clip = Resources.Load<AudioClip>("Audio/" + track);
+            source.spatialBlend = 0f;
+            source.loop = true;
+            source.volume = 0f;
+            return source;
+        }
+
+        internal void UpdateMix(CarCrashHudInput game)
+        {
+            if (_appPaused) return;
+            var paused = game.Phase == CarCrashHudInput.RunPhase.Paused;
+            var driving = game.Phase is CarCrashHudInput.RunPhase.Driving or CarCrashHudInput.RunPhase.Countdown;
+            var action = (driving || paused) && (game.IsMission || game.Competition.WantedLevel > 0);
+            // Two beats into a pursuit and one bar back to cruising at 128 BPM.
+            // The music clock stays independent of impact slow motion.
+            var dt = Time.unscaledDeltaTime;
+            var volume = paused ? .13f : driving ? .25f : .32f;
+            var targetBlend = action ? 1f : 0f;
+            if (_level == volume && _blend == targetBlend) return;
+            _blend = Mathf.MoveTowards(_blend, targetBlend, dt * (128f / 60f) / (action ? 2f : 4f));
+            _level = Mathf.MoveTowards(_level, volume, dt * .6f);
+            ApplyMix();
+        }
+
+        private void ApplyMix()
+        {
+            var angle = _blend * Mathf.PI * .5f;
+            _coast.volume = _blend >= 1f ? 0f : _level * Mathf.Cos(angle);
+            _chase.volume = _level * Mathf.Sin(angle);
         }
 
         public void SetMusicEnabled(bool enabled)
@@ -67,18 +98,33 @@ namespace CarCrash
 
         private void RefreshPlayback()
         {
-            if (_source == null || _source.clip == null) return;
+            ApplyMix();
             if (!MusicEnabled || _appPaused)
             {
-                if (_started) _source.Pause();
+                if (!_started) return;
+                // A fast mute can arrive before the first scheduled audio buffer.
+                if (AudioSettings.dspTime < _startTime)
+                {
+                    _coast.Stop();
+                    _chase.Stop();
+                    _started = false;
+                    return;
+                }
+                _coast.Pause();
+                _chase.Pause();
             }
             else if (_started)
             {
-                _source.UnPause();
+                _coast.UnPause();
+                _chase.UnPause();
             }
             else
             {
-                _source.Play();
+                // Both two-minute loops start on the same downbeat. Only their
+                // gains change when a race or chase starts, even across scenes.
+                _startTime = AudioSettings.dspTime + .1;
+                _coast.PlayScheduled(_startTime);
+                _chase.PlayScheduled(_startTime);
                 _started = true;
             }
         }

@@ -32,6 +32,7 @@ namespace CarCrashEditor
         private static bool _capturedPrefs;
         private static int? _oldMusic, _oldEffects, _oldNight;
         private static ElysianSoundtrack _soundtrack;
+        private static AudioSource[] _musicLayers;
         private static AudioSource _loadedEngine;
         private static Rigidbody _curbLamp;
         private static int _scoreBeforeCurbLamp;
@@ -135,10 +136,12 @@ namespace CarCrashEditor
                         Check(CityLightingRig.CurrentTime == CityLightingRig.TimeOfDay.Day, "Home can restore daylight");
                         GameObject.Find("Close settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         _soundtrack = _session.Soundtrack;
-                        var source = _soundtrack.GetComponent<AudioSource>();
-                        Check(source.clip != null && source.clip.name == "ArcadeRush" && source.clip.length > 27f &&
-                            source.clip.channels == 2 && source.loop && source.spatialBlend == 0f,
-                            "Arcade Rush is bundled as the default looping stereo soundtrack");
+                        _musicLayers = _soundtrack.GetComponents<AudioSource>();
+                        Check(_musicLayers.Length == 2, "The soundtrack has exactly two music layers");
+                        CheckMusicLayer(_musicLayers[0], "CoastlineOverdrive");
+                        CheckMusicLayer(_musicLayers[1], "ChaseVelocity");
+                        Check(_musicLayers[0].volume > 0f && _musicLayers[1].volume == 0f,
+                            "The menu starts on the cruising track");
                         _soundtrack.SetMusicEnabled(true);
                         _soundtrack.SetEffectsEnabled(true);
                         GameObject.Find("Home settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
@@ -147,9 +150,10 @@ namespace CarCrashEditor
                         Check(GameObject.Find("Privacy policy setting")?.GetComponent<UnityEngine.UI.Button>() is { interactable: true },
                             "Home settings offer a privacy policy button");
                         GameObject.Find("Music setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-                        Check(!_soundtrack.MusicEnabled && !source.isPlaying && _soundtrack.EffectsEnabled &&
+                        Check(!_soundtrack.MusicEnabled && Array.TrueForAll(_musicLayers, layer => !layer.isPlaying) &&
+                            _soundtrack.EffectsEnabled &&
                             PlayerPrefs.GetInt(ElysianSoundtrack.PreferenceKey) == 0,
-                            "Music can be muted and saved while sound effects stay on");
+                            "Muting music pauses both layers and leaves sound effects on");
                         GameObject.Find("Sound effects setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(!_soundtrack.EffectsEnabled && !_soundtrack.MusicEnabled &&
                             PlayerPrefs.GetInt(ElysianSoundtrack.EffectsPreferenceKey) == 0,
@@ -449,8 +453,14 @@ namespace CarCrashEditor
                         Check(GameObject.Find("Privacy policy setting")?.GetComponent<UnityEngine.UI.Button>() is { interactable: true },
                             "Pause settings offer a privacy policy button");
                         GameObject.Find("Music setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-                        Check(_soundtrack.MusicEnabled && PlayerPrefs.GetInt(ElysianSoundtrack.PreferenceKey) == 1,
-                            "The pause menu can turn music back on");
+                        Check(_soundtrack.MusicEnabled && _soundtrack.EffectsEnabled &&
+                            PlayerPrefs.GetInt(ElysianSoundtrack.PreferenceKey) == 1,
+                            "The pause menu can turn music back on without changing sound effects");
+                        var effectsToggle = GameObject.Find("Sound effects setting").GetComponent<UnityEngine.UI.Button>();
+                        effectsToggle.onClick.Invoke();
+                        Check(!_soundtrack.EffectsEnabled && _soundtrack.MusicEnabled,
+                            "Turning off sound effects leaves music enabled");
+                        effectsToggle.onClick.Invoke();
                         GameObject.Find("Close settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         var scoreBeforeGarage = _session.scoring.Score;
                         GameObject.Find("Return to garage").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
@@ -541,9 +551,11 @@ namespace CarCrashEditor
                         Check(_session.Phase == CarCrashHudInput.RunPhase.Countdown, "Retry resets the scene and starts a fresh countdown");
                         Check(Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None).Length == 1,
                             "Scene reload removes the previous HUD and input objects");
+                        var reloadedLayers = _session.Soundtrack.GetComponents<AudioSource>();
                         Check(_session.Soundtrack == _soundtrack && _soundtrack.MusicEnabled &&
-                            Object.FindObjectsByType<ElysianSoundtrack>(FindObjectsSortMode.None).Length == 1,
-                            "A scene reload preserves the soundtrack and its setting without starting a second source");
+                            Object.FindObjectsByType<ElysianSoundtrack>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 1 &&
+                            reloadedLayers.Length == 2 && reloadedLayers[0] == _musicLayers[0] && reloadedLayers[1] == _musicLayers[1],
+                            "A scene reload preserves both original music layers and their setting without duplicates");
                         _stage = 7;
                         break;
                     case 7:
@@ -592,6 +604,8 @@ namespace CarCrashEditor
                     case 10:
                         if (_session.Phase != CarCrashHudInput.RunPhase.Driving) return;
                         Check(_session.IsMission && !_session.IsTimed, "Freight Yard ends at the finish line");
+                        Check(_musicLayers[0].volume == 0f && _musicLayers[1].volume > .2f,
+                            "The Impact Run countdown brings in the action track");
                         Check(Object.FindObjectsByType<ImpactCourseTarget>(FindObjectsSortMode.None).Length == _session.SelectedCourse.Targets.Length,
                             "All marked props spawn for the selected course");
                         CaptureFrame("freight-yard-start");
@@ -974,6 +988,18 @@ namespace CarCrashEditor
             foreach(var part in _session.vehicle.GetComponentsInChildren<Transform>(true))
                 if(part.name.StartsWith("Damage_",StringComparison.Ordinal))count++;
             return count;
+        }
+
+        private static void CheckMusicLayer(AudioSource layer, string name)
+        {
+            var clip = layer.clip;
+            Check(clip != null && clip.name == name && clip.channels == 2 && layer.loop && layer.spatialBlend == 0f,
+                name + " is bundled as a looping stereo track");
+            // A silent batch editor may have no duration metadata or playback clock.
+            if (clip.length <= 0f && (AudioSettings.outputSampleRate <= 0 ||
+                Array.Exists(Environment.GetCommandLineArgs(), arg => arg.Equals("-noaudio", StringComparison.OrdinalIgnoreCase))))
+                return;
+            Check(clip.length > 100f, name + " runs for more than 100 seconds");
         }
 
         private static void Check(bool condition, string description)
