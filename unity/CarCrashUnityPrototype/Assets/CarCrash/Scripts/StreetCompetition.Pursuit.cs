@@ -82,6 +82,7 @@ namespace CarCrash
             _utility = Array.Find(_game.Garage.vehicles, car => car.id == "suv");
             if (_interceptor == null) return;
             _driverBody = _game.vehicle.GetComponent<Rigidbody>();
+            _patrolAudio = _game.vehicle.GetComponent<VehicleAudio>();
             _streets = UnityEngine.Object.FindFirstObjectByType<CityBreakableRenderer>();
             _patrols[0] = CreateUnit(0);
         }
@@ -204,7 +205,7 @@ namespace CarCrash
             {
                 if (_unseen == 0f)
                 {
-                    if (_attacker != null) CancelRam();
+                    ClearAttacks();
                     _starsAtCover = WantedLevel;
                     _statusAt = 0f;
                 }
@@ -237,6 +238,7 @@ namespace CarCrash
                 _visibleSeconds += Time.deltaTime;
                 if (_visibleSeconds >= EscalationSeconds) RaiseLevel(player);
             }
+            UpdateAttacks();
             if (Time.time < _statusAt) return;
             _statusAt = Time.time + .15f;
             var angle = Vector3.SignedAngle(player.forward, warning, Vector3.up);
@@ -245,10 +247,13 @@ namespace CarCrash
             var unitName = threat == 3 && !_patrols[threat].Blocking ? "Backup" : Response[threat].tactic;
             Status = _active == 0 ? "Police responding"
                 : _pinned > 0f ? $"Drive! Bust in {Mathf.CeilToInt(PinSeconds - _pinned)}s"
-                : Time.time < _pickupNotice ? $"-1 star   •   {WantedLevel} left"
                 : _unseen > 0f ? $"Hidden   •   Clear in {Mathf.CeilToInt(EscapeSeconds - _unseen)}s"
-                : RamThreat ? "Rear ram!   •   Dodge"
+                : RamThreat ? (RamProgress < 1f ? "Rear ram   •   Change lanes" : "Ram!   •   Dodge now")
+                : GunThreat ? (_round > 0 ? "Under fire   •   Dodge" :
+                    _windowSide > 0f ? "Left gunner   •   Brake!" : "Right gunner   •   Brake!")
+                : Time.time < _pickupNotice ? $"-1 star   •   {WantedLevel} left"
                 : onCourse ? $"Dodge   •   {bearing} {Mathf.RoundToInt(warning.magnitude)} m"
+                : Time.time < _noticeEnds ? _combatNotice
                 : TryGetStarPickup(out var spot) ? PickupHint(spot)
                 : WantedLevel == 1 && _visibleSeconds < 2f ? "Break sight for 5s"
                 : NextStarProgress > .75f ? $"Backup in {Mathf.CeilToInt(EscalationSeconds - _visibleSeconds)}s"
@@ -310,15 +315,31 @@ namespace CarCrash
                     unit.Speed = Mathf.Max(0f, Vector3.Dot(unit.Mover.velocity, unit.Heading * Vector3.forward));
                     unit.Blocking = false;
                 }
+                if (i == 2 && TryFlank(unit, target, Time.fixedDeltaTime)) continue;
                 Follow(unit, i, target, Time.fixedDeltaTime);
             }
         }
 
+        private Patrol _missedRam;
+        private float _holdLaneUntil;
+        private Vector3 _attackOrigin, _startOffset;
+
+        public float RamProgress => _attacker == null ? 0f : Mathf.Clamp01(1f - (_ramAt - Time.fixedTime) / Windup);
+
+        // Both the warning and the patrol use the same line, even as the driver
+        // changes lanes. Only its longitudinal position follows the driver.
+        private Vector3 RamLanePoint => _attackOrigin +
+            _attackHeading * Vector3.Dot(_driverBody.position - _attackOrigin, _attackHeading);
+
         private void CancelRam()
         {
+            // A missed strike must not immediately swerve back into the driver.
+            _missedRam = _attacker.Mover.IsReleased ? null : _attacker;
+            _holdLaneUntil = Time.fixedTime + .95f;
             _attacker.Mover.PatrolRamming = false;
             _attacker = null;
             _nextRam = Time.fixedTime + Mathf.Lerp(6f, 3.8f, (WantedLevel - 1) * .25f);
+            _nextVolley = Mathf.Max(_nextVolley, Time.time + 1.5f);
             _statusAt = 0f;
         }
 
@@ -329,24 +350,36 @@ namespace CarCrash
             var forward = unit.Heading * Vector3.forward;
             if (_attacker == unit)
             {
+                var lead = Vector3.Dot(_driverBody.position - unit.Mover.Body.position, _attackHeading);
+                var clear = lead < 8f && (_driverBody.position - RamLanePoint).sqrMagnitude > 9f;
                 if (next != target || Vector3.Dot(_attackHeading, _driverBody.rotation * Vector3.forward) < .82f ||
-                    Vector3.Dot(_driverBody.position - unit.Mover.Body.position, _attackHeading) < 2f ||
+                    lead < 2f || clear || Vector3.Dot(_attackHeading, (target - unit.Center).normalized) < .99f ||
                     !unit.HasSight || remaining > 39f) CancelRam();
                 else unit.Mover.PatrolRamming = Time.fixedTime >= _ramAt;
                 return;
             }
-            if (_unseen > 0f || _attacker != null || index == 3 || Time.fixedTime < _nextRam || next != target ||
-                !unit.HasSight || remaining > 30f || _game.vehicle.StuntFlight ||
+            if (_unseen > 0f || _attacker != null || _gunnerUnit != null || Time.time < _noRamUntil ||
+                index is 2 or 3 || Time.fixedTime < _nextRam || next != target ||
+                !unit.HasSight || remaining > 25f || _game.vehicle.StuntFlight ||
                 _game.vehicle.ForwardSpeedKmh < 22f || Vector3.Dot(_driverBody.linearVelocity, forward) < 5.5f ||
                 Vector3.Dot(forward, _driverBody.rotation * Vector3.forward) < .95f ||
                 Vector3.Dot(target - unit.Center, forward) < 4f) return;
-            var side = unit.Heading * Vector3.right;
+            var heading = (target - unit.Center).normalized;
+            if (Vector3.Dot(forward, heading) < .99f) return;
+            var side = Vector3.Cross(Vector3.up, heading);
             var lane = Vector3.Dot(_driverBody.position - target, side);
             if (Mathf.Abs(lane) > RoadShoulder(side)) return;
+            var offset = side * Mathf.MoveTowards(lane, 0f, .38f);
+            // SmoothStep peaks at 1.5 times average speed. Reject a line that
+            // would require drifting sideways after the warning has finished.
+            if (Vector3.Distance(offset, unit.Offset) * 1.5f > 3.5f * Windup) return;
             _attacker = unit;
+            _missedRam = null;
             _ramAt = Time.fixedTime + Windup;
-            _attackHeading = forward;
-            _attackLane = side * (lane - Mathf.Sign(lane) * .38f);
+            _attackHeading = heading;
+            _attackLane = offset;
+            _attackOrigin = unit.Center + offset;
+            _startOffset = unit.Offset;
             _statusAt = 0f;
         }
 
@@ -369,6 +402,11 @@ namespace CarCrash
             var toCorner = next - unit.Center;
             var remaining = toCorner.magnitude;
             PlanRam(unit, index, target, next, remaining);
+            if (_missedRam == unit && (Time.fixedTime >= _nextRam || next != target ||
+                Vector3.Dot(_attackHeading, toCorner.normalized) < .99f ||
+                Time.fixedTime >= _holdLaneUntil && (remaining > 6.5f || _game.vehicle.ForwardSpeedKmh < 15f)))
+                _missedRam = null;
+            var recovering = _missedRam == unit;
             var rotation = unit.Heading;
             var travel = 0f;
             if (remaining > .001f)
@@ -377,10 +415,14 @@ namespace CarCrash
                 rotation = Quaternion.RotateTowards(rotation, desired, 230f * dt);
                 var lastLeg = next == target;
                 var attack = unit.Mover.PatrolRamming;
-                var gap = attack ? 1.5f : _attacker == unit ? 12f : lastLeg ? Response[index].gap : 0f;
+                var gap = attack || recovering ? 1.5f : lastLeg ? Response[index].gap : 0f;
                 var cornerSpeed = lastLeg ? Mathf.Max(0f, Vector3.Dot(_driverBody.linearVelocity, toCorner.normalized)) : 9f;
                 var limit = Mathf.Sqrt(cornerSpeed * cornerSpeed + 32f * Mathf.Max(0f, remaining - gap));
                 if (attack) limit = cornerSpeed + 9f + WantedLevel * .75f;
+                // Match pace at a ten metre run-up. Making that distance a
+                // hard minimum would instantly stop an already close patrol.
+                else if (_attacker == unit) limit = cornerSpeed + Mathf.Clamp((remaining - 10f) * 1.3f, -4f, 6f);
+                else if (recovering) limit = Mathf.Max(0f, cornerSpeed - 5f);
                 var speed = Mathf.Min(34f + 2.8f * WantedLevel, limit);
                 if (Quaternion.Angle(rotation, desired) > 55f) speed = 0f;
                 unit.Speed = Mathf.MoveTowards(unit.Speed, speed, (speed < unit.Speed ? 18f : attack ? 13f : 8f) * dt);
@@ -389,7 +431,8 @@ namespace CarCrash
             unit.Heading = rotation;
             var goal = rotation * Vector3.right * Response[index].lane;
             // Close in behind the driver's actual lane. Never sidestep a ram.
-            if (_attacker == unit) goal = _attackLane;
+            if (_attacker == unit) goal = Vector3.Lerp(_startOffset, _attackLane, Mathf.SmoothStep(0f, 1f, RamProgress));
+            else if (recovering) goal = unit.Offset;
             else if (index == 0 && next == target)
             {
                 var side = rotation * Vector3.right;
@@ -404,6 +447,7 @@ namespace CarCrash
             // Keep the player out of this filter so their contacts reach PhysX.
             if (step.sqrMagnitude > .000001f && PathBlocked(unit, rotation, step))
             {
+                if (_attacker == unit) CancelRam();
                 center = unit.Center;
                 offset = unit.Offset;
             }
@@ -449,7 +493,9 @@ namespace CarCrash
         {
             if (_pickup != null && _pickup.Available) _pickup.Hide();
             _pickupNotice = 0f;
-            if (_attacker != null) CancelRam();
+            ClearAttacks();
+            _nextVolley = _noRamUntil = _flankRetreat = 0f;
+            _missedRam = null;
             RecallAbove(0);
             // The highest level on this chase determines its one payout.
             // PeakWanted is separate and persists for the entire career drive.

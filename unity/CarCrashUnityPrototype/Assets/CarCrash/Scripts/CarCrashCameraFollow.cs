@@ -259,7 +259,8 @@ namespace CarCrash
                 localOffset.y += .27f - .32f * close;
                 // Let the pursuing car enter the frame before contact without
                 // swinging the view away from the road or the driver's exit.
-                if (_competition?.RamThreat == true) _holdWideUntil = Time.time + .95f;
+                if (_competition != null && (_competition.RamThreat || _competition.GunThreat))
+                    _holdWideUntil = Time.time + .95f;
                 _rearView = Mathf.MoveTowards(_rearView, Time.time < _holdWideUntil ? 1f : 0f, dt * 1.65f);
                 localOffset += new Vector3(1.25f, 1.9f, -3.65f) * Mathf.SmoothStep(0f, 1f, _rearView);
             }

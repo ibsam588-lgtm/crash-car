@@ -52,9 +52,10 @@ namespace CarCrash
             var alerted = race.AlertSecondsRemaining > 0f;
             var timer = alerted ? 1f - race.AlertSecondsRemaining / StreetCompetition.AlertSeconds :
                 race.BustProgress > 0f ? race.BustProgress :
-                race.EscapeProgress > 0f ? race.EscapeProgress : race.NextStarProgress;
+                race.EscapeProgress > 0f ? race.EscapeProgress :
+                race.RamThreat ? race.RamProgress : race.GunThreat ? race.AimProgress : race.NextStarProgress;
             var timing = (wanted || alerted) && timer > 0f;
-            Color tint = race.BustProgress > 0 || race.RamThreat ? new Color32(255, 126, 105, 255) :
+            Color tint = race.BustProgress > 0 || race.RamThreat || race.GunThreat ? new Color32(255, 126, 105, 255) :
                 race.EscapeProgress > 0 ? Accent : CoastalHudTheme.Amber;
             var track = (RectTransform)_chaseClock.parent;
             track.gameObject.SetActive(timing);

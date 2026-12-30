@@ -50,7 +50,8 @@ namespace CarCrash
                         return;
                     }
 
-                    if (_attacker != null) CancelRam();
+                    ClearAttacks();
+                    _noRamUntil = Time.time + 1.5f;
                     WantedLevel--;
                     RecallAbove(WantedLevel);
                     // Preserve time already spent hidden. Don't let the next
