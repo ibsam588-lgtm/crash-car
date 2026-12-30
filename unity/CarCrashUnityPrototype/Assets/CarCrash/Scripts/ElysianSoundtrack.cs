@@ -6,6 +6,7 @@ namespace CarCrash
     {
         public const string PreferenceKey = "CarCrash.MusicEnabled";
         public const string EffectsPreferenceKey = "CarCrash.EffectsEnabled";
+        public const string AdaptivePreferenceKey = "CarCrash.AdaptiveMusic";
 
         private static ElysianSoundtrack _instance;
         private AudioSource _coast, _chase;
@@ -16,6 +17,7 @@ namespace CarCrash
 
         public bool MusicEnabled { get; private set; }
         public bool EffectsEnabled { get; private set; }
+        public bool AdaptiveMusic { get; private set; }
         internal bool GameplayEffectsAllowed => EffectsEnabled && !_appPaused && Time.timeScale > 0f;
 
         public static ElysianSoundtrack GetOrCreate()
@@ -33,6 +35,9 @@ namespace CarCrash
             // choice on later launches and keep effects independent.
             int musicDefault = Application.platform == RuntimePlatform.WindowsPlayer ? 0 : 1;
             MusicEnabled = PlayerPrefs.GetInt(PreferenceKey, musicDefault) == 1;
+            AdaptiveMusic = PlayerPrefs.GetInt(AdaptivePreferenceKey, 0) == 1;
+            // Set the initial mix before scheduling the first audio buffer.
+            _blend = AdaptiveMusic ? 0f : 1f;
             _coast = CreateTrack("CoastlineOverdrive");
             _chase = CreateTrack("ChaseVelocity");
             RefreshPlayback();
@@ -54,14 +59,14 @@ namespace CarCrash
             if (_appPaused) return;
             var paused = game.Phase == CarCrashHudInput.RunPhase.Paused;
             var driving = game.Phase is CarCrashHudInput.RunPhase.Driving or CarCrashHudInput.RunPhase.Countdown;
-            var action = (driving || paused) && (game.IsMission || game.Competition.WantedLevel > 0);
+            var playChase = !AdaptiveMusic || ((driving || paused) && (game.IsMission || game.Competition.WantedLevel > 0));
             // Two beats into a pursuit and one bar back to cruising at 128 BPM.
             // The music clock stays independent of impact slow motion.
             var dt = Time.unscaledDeltaTime;
             var volume = paused ? .13f : driving ? .25f : .32f;
-            var targetBlend = action ? 1f : 0f;
+            var targetBlend = playChase ? 1f : 0f;
             if (_level == volume && _blend == targetBlend) return;
-            _blend = Mathf.MoveTowards(_blend, targetBlend, dt * (128f / 60f) / (action ? 2f : 4f));
+            _blend = Mathf.MoveTowards(_blend, targetBlend, dt * (128f / 60f) / (playChase ? 2f : 4f));
             _level = Mathf.MoveTowards(_level, volume, dt * .6f);
             ApplyMix();
         }
@@ -71,6 +76,14 @@ namespace CarCrash
             var angle = _blend * Mathf.PI * .5f;
             _coast.volume = _blend >= 1f ? 0f : _level * Mathf.Cos(angle);
             _chase.volume = _level * Mathf.Sin(angle);
+        }
+
+        public void SetAdaptiveMusic(bool enabled)
+        {
+            if (AdaptiveMusic == enabled) return;
+            AdaptiveMusic = enabled;
+            PlayerPrefs.SetInt(AdaptivePreferenceKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
         }
 
         public void SetMusicEnabled(bool enabled)

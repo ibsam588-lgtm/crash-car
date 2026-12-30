@@ -31,6 +31,16 @@ namespace CarCrash
                         surface.Spoke(angle, angle + .27f, .16f, .102f);
                     }
                     break;
+                case 4:
+                    for (var i = 0; i < 12; i++)
+                    {
+                        var angle = i * Mathf.PI / 6f;
+                        surface.Spoke(angle, angle + .42f, .085f, .042f);
+                        surface.Spoke(angle, angle - .42f, .085f, .042f, -.009f);
+                    }
+                    surface.Ring(.59f, .627f, .056f, .042f, 48, 2);
+                    surface.Bolts(.565f, 24, .011f, .072f);
+                    break;
                 default:
                     for (var i = 0; i < 6; i++)
                     {
@@ -75,12 +85,12 @@ namespace CarCrash
                 }
             }
 
-            public void Spoke(float innerAngle, float outerAngle, float innerWidth, float outerWidth)
+            public void Spoke(float innerAngle, float outerAngle, float innerWidth, float outerWidth, float depth = 0f)
             {
-                var p1 = Polar(.17f, innerAngle - innerWidth, .070f);
-                var p2 = Polar(.585f, outerAngle - outerWidth, .065f);
-                var p3 = Polar(.585f, outerAngle + outerWidth, .065f);
-                var p4 = Polar(.17f, innerAngle + innerWidth, .070f);
+                var p1 = Polar(.17f, innerAngle - innerWidth, .070f + depth);
+                var p2 = Polar(.585f, outerAngle - outerWidth, .065f + depth);
+                var p3 = Polar(.585f, outerAngle + outerWidth, .065f + depth);
+                var p4 = Polar(.17f, innerAngle + innerWidth, .070f + depth);
                 var recessed = Vector3.back * .026f;
                 Quad(p1, p2, p3, p4, 0);
                 Quad(p1 + recessed, p2 + recessed, p2, p1, 0);

@@ -302,7 +302,7 @@ namespace CarCrash
             var time = CarCrashHudInput.RentalRemaining(ride);
             var owned = GarageEconomy.Owns(ride);
             var locked = CarCrashHudInput.RideLocked(ride);
-            var status = owned ? (premium ? "Owned" : "") : locked ? $"{GarageEconomy.Price(ride):N0} CR" : time.TotalHours >= 1
+            var status = owned ? (premium ? "Owned" : "") : locked ? CarCrashHudInput.Credits(GarageEconomy.Price(ride)) : time.TotalHours >= 1
                 ? $"{time.Hours + time.Days * 24}h {time.Minutes:00}m left" : $"{Mathf.Max(1, Mathf.CeilToInt((float)time.TotalMinutes))}m left";
             SetText(_garageStatus, ride == null ? "" : status);
             _garageStatus.color = owned ? Accent : PremiumAccent;
@@ -347,7 +347,7 @@ namespace CarCrash
             graphic.color = active ? tint : GarageSlate;
             graphic.borderColor = active ? tint : BorderColor;
             graphic.SetVerticesDirty();
-            button.GetComponentInChildren<Text>().color = active ? Ink : White;
+            button.GetComponentInChildren<Text>(true).color = active ? Ink : White;
         }
 
         private static string GarageName(string name) => TitleCase(name).Replace(" Rs", " RS").Replace(" Xr", " XR");

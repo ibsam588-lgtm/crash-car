@@ -34,11 +34,18 @@ namespace CarCrash
         {
             var chip = Shape(root, "Coin balance", x, y, width, 42f, RacingHudGraphic.Shape.Panel, GarageSlate);
             chip.cornerRadius = 21f;
-            var coin = Shape(chip.transform, "Coin", 10, 10, 22, 22, RacingHudGraphic.Shape.Circle, PremiumAccent);
-            coin.borderColor = new Color32(185, 127, 55, 255);
-            coin.strokeWidth = 2f;
-            Glyph(coin.transform, RacingHudGraphic.Symbol.Bolt, 6, 5, 11, Ink);
-            return FitLine(Label(chip.transform, "", 35, 0, width - 42, 42, 16,
+            var left = 6f;
+            if (width >= 100f)
+            {
+                var coin = Shape(chip.transform, "Coin", 10, 10, 22, 22, RacingHudGraphic.Shape.Circle, PremiumAccent);
+                coin.borderColor = new Color32(185, 127, 55, 255);
+                coin.strokeWidth = 2f;
+                Glyph(coin.transform, RacingHudGraphic.Symbol.Bolt, 6, 5, 11, Ink);
+                left = 35f;
+            }
+            var textWidth = width - left - 6f;
+            FitLine(Label(chip.transform, "Credits", left, 21, textWidth, 18, 12, Mist, TextAnchor.MiddleCenter), 10);
+            return FitLine(Label(chip.transform, "", left, 2, textWidth, 21, 16,
                 PremiumAccent, TextAnchor.MiddleCenter), 10);
         }
 
@@ -185,9 +192,10 @@ namespace CarCrash
             var cost = owned ? GarageEconomy.Cost(ride, _selectedPart) : GarageEconomy.Price(ride);
             var remaining = CoastWallet.Balance - cost;
             _spendButton.interactable = cost > 0 && remaining >= 0;
-            SetText(_spendLabel, cost == 0 ? "Fully upgraded" : (owned ? "Install" : "Buy") + $"   ·   {cost:N0} CR");
+            SetText(_spendLabel, cost == 0 ? "Fully upgraded" : (owned ? "Install" : "Buy") + $"  ·  {cost:N0} credits");
             SetText(_spendHint, cost == 0 ? "All three levels installed" : remaining < 0
-                ? $"Earn {-remaining:N0} more CR in races or missions" : $"Balance after purchase   ·   {remaining:N0} CR");
+                ? $"Earn {-remaining:N0} more {(remaining == -1 ? "credit" : "credits")} in races or missions"
+                : $"After purchase   ·   {CarCrashHudInput.Credits(remaining)}");
             if (_spendButton.interactable) return;
             _spendButton.targetGraphic.color = GarageTile;
             _spendLabel.color = White;
@@ -205,7 +213,7 @@ namespace CarCrash
                 surface.borderColor = part == _selectedPart ? Accent : BorderColor;
                 surface.color = part == _selectedPart ? SelectedColor : GarageSlate;
                 surface.SetVerticesDirty();
-                SetText(_partCosts[i], cost == 0 ? "Max" : $"{cost:N0} CR");
+                SetText(_partCosts[i], cost == 0 ? "Max" : $"{cost:N0} credits");
                 for (var n = 0; n < GarageEconomy.MaxLevel; n++)
                     _partLevels[i,n].color = n < level ? Accent : new Color32(79, 107, 109, 255);
                 var next = ride.Variant(ride.id, ride.displayName, ride.category, ride.description);

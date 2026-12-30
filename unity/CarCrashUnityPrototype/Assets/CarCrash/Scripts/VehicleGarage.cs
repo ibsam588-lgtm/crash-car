@@ -158,12 +158,31 @@ namespace CarCrash
 
         public bool SetUpgrade(GarageUpgrade upgrade, int option)
         {
+            if (!PreviewUpgrade(upgrade, option)) return false;
+            PlayerPrefs.SetInt(GarageCustomization.UpgradeKey(Current.id, upgrade), option);
+            PlayerPrefs.Save();
+            return true;
+        }
+
+        internal void FinishStyle(bool save, int paint)
+        {
+            if (Current == null || _upgradeVisuals == null) return;
+            if (!save)
+            {
+                LoadUpgrades(Current.id);
+                return;
+            }
+            for (var i = 0; i < _upgrades.Length; i++)
+                PlayerPrefs.SetInt(GarageCustomization.UpgradeKey(Current.id, (GarageUpgrade)i), _upgrades[i]);
+            RememberPaint(paint);
+        }
+
+        internal bool PreviewUpgrade(GarageUpgrade upgrade, int option)
+        {
             if (Current == null || _upgradeVisuals == null) return false;
             var count = GarageCustomization.Options(Current.id, upgrade).Count;
             if (option < 0 || option >= count || option == GetUpgrade(upgrade)) return false;
             _upgrades[(int)upgrade] = option;
-            PlayerPrefs.SetInt(GarageCustomization.UpgradeKey(Current.id, upgrade), option);
-            PlayerPrefs.Save();
             switch (upgrade)
             {
                 case GarageUpgrade.Wheels:

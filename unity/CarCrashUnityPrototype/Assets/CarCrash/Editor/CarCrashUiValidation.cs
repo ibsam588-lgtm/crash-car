@@ -16,6 +16,7 @@ namespace CarCrashEditor
     {
         private const string ActiveKey = "CarCrash.UiValidation.Active";
         private const string SavedDemoSeenKey = "CarCrash.UiValidation.SavedDemoSeen";
+        private const string SavedMixKey = "CarCrash.UiValidation.SavedMix";
         private const string SavedListenerVolumeKey = "CarCrash.UiValidation.SavedListenerVolume";
         private const string ReportPath = "Builds/Validation/ui-smoke.json";
         private static readonly List<string> Checks = new();
@@ -54,6 +55,8 @@ namespace CarCrashEditor
             if (EditorApplication.isPlaying) throw new InvalidOperationException("Stop Play Mode before starting UI validation.");
             EditorSceneManager.OpenScene("Assets/CarCrash/Scenes/ImpactRunPrototype.unity");
             SessionState.SetInt(SavedDemoSeenKey, PlayerPrefs.GetInt(CarCrashHudInput.DrivingDemoSeenKey, -1));
+            SessionState.SetInt(SavedMixKey, PlayerPrefs.GetInt(ElysianSoundtrack.AdaptivePreferenceKey, -1));
+            PlayerPrefs.DeleteKey(ElysianSoundtrack.AdaptivePreferenceKey);
             PlayerPrefs.SetInt(CarCrashHudInput.DrivingDemoSeenKey, 1);
             SessionState.SetFloat(SavedListenerVolumeKey, AudioListener.volume);
             AudioListener.volume = 0f;
@@ -140,8 +143,8 @@ namespace CarCrashEditor
                         Check(_musicLayers.Length == 2, "The soundtrack has exactly two music layers");
                         CheckMusicLayer(_musicLayers[0], "CoastlineOverdrive");
                         CheckMusicLayer(_musicLayers[1], "ChaseVelocity");
-                        Check(_musicLayers[0].volume > 0f && _musicLayers[1].volume == 0f,
-                            "The menu starts on the cruising track");
+                        Check(!_soundtrack.AdaptiveMusic && _musicLayers[0].volume == 0f && _musicLayers[1].volume > .2f,
+                            "A fresh profile opens on Chase Velocity");
                         _soundtrack.SetMusicEnabled(true);
                         _soundtrack.SetEffectsEnabled(true);
                         GameObject.Find("Home settings").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
@@ -154,6 +157,10 @@ namespace CarCrashEditor
                             _soundtrack.EffectsEnabled &&
                             PlayerPrefs.GetInt(ElysianSoundtrack.PreferenceKey) == 0,
                             "Muting music pauses both layers and leaves sound effects on");
+                        GameObject.Find("Adaptive music setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(_soundtrack.AdaptiveMusic && !_soundtrack.MusicEnabled && _soundtrack.EffectsEnabled &&
+                            PlayerPrefs.GetInt(ElysianSoundtrack.AdaptivePreferenceKey) == 1,
+                            "Adaptive mix is optional and does not change mute preferences");
                         GameObject.Find("Sound effects setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(!_soundtrack.EffectsEnabled && !_soundtrack.MusicEnabled &&
                             PlayerPrefs.GetInt(ElysianSoundtrack.EffectsPreferenceKey) == 0,
@@ -321,6 +328,8 @@ namespace CarCrashEditor
                     case 1:
                         if (_session.Phase != CarCrashHudInput.RunPhase.Driving) return;
                         Check(Time.timeScale == 1f && !_session.CameraRig.Showcasing, "Countdown transitions into live driving");
+                        Check(_musicLayers[0].volume > .2f && _musicLayers[1].volume == 0f,
+                            "Adaptive mix selects Coastline Overdrive while cruising");
                         var trafficRestored = true;
                         foreach (var traffic in Object.FindObjectsByType<MovingTrafficObstacle>(FindObjectsSortMode.None))
                             if (Vector3.Distance(traffic.transform.position, _session.vehicle.transform.position) < 12f)
@@ -452,6 +461,10 @@ namespace CarCrashEditor
                             "Paused drivers can change settings without replacing their run");
                         Check(GameObject.Find("Privacy policy setting")?.GetComponent<UnityEngine.UI.Button>() is { interactable: true },
                             "Pause settings offer a privacy policy button");
+                        GameObject.Find("Chase Velocity setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                        Check(!_soundtrack.AdaptiveMusic && !_soundtrack.MusicEnabled &&
+                            PlayerPrefs.GetInt(ElysianSoundtrack.AdaptivePreferenceKey) == 0,
+                            "Pause settings save Chase Velocity without unmuting the game");
                         GameObject.Find("Music setting").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                         Check(_soundtrack.MusicEnabled && _soundtrack.EffectsEnabled &&
                             PlayerPrefs.GetInt(ElysianSoundtrack.PreferenceKey) == 1,
@@ -500,6 +513,8 @@ namespace CarCrashEditor
                         if (_session.ElapsedSeconds < 65f) return;
                         Check(_session.Phase == CarCrashHudInput.RunPhase.Driving && !_session.IsTimed,
                             "Free Drive remains playable after a real 65 second session");
+                        Check(_musicLayers[0].volume == 0f && _musicLayers[1].volume > .2f,
+                            "Chase Velocity stays active in Free Drive");
                         Check(Vector3.Distance(_pausedPosition, _session.vehicle.GetComponent<Rigidbody>().position) < 0.01f,
                             "The parked player stays in position without an automatic respawn (actual " + _session.vehicle.GetComponent<Rigidbody>().position + ")");
                         var trafficStable = _session.scoring.Hits == _idleHitCount;
@@ -552,7 +567,7 @@ namespace CarCrashEditor
                         Check(Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None).Length == 1,
                             "Scene reload removes the previous HUD and input objects");
                         var reloadedLayers = _session.Soundtrack.GetComponents<AudioSource>();
-                        Check(_session.Soundtrack == _soundtrack && _soundtrack.MusicEnabled &&
+                        Check(_session.Soundtrack == _soundtrack && _soundtrack.MusicEnabled && !_soundtrack.AdaptiveMusic &&
                             Object.FindObjectsByType<ElysianSoundtrack>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 1 &&
                             reloadedLayers.Length == 2 && reloadedLayers[0] == _musicLayers[0] && reloadedLayers[1] == _musicLayers[1],
                             "A scene reload preserves both original music layers and their setting without duplicates");
@@ -605,7 +620,7 @@ namespace CarCrashEditor
                         if (_session.Phase != CarCrashHudInput.RunPhase.Driving) return;
                         Check(_session.IsMission && !_session.IsTimed, "Freight Yard ends at the finish line");
                         Check(_musicLayers[0].volume == 0f && _musicLayers[1].volume > .2f,
-                            "The Impact Run countdown brings in the action track");
+                            "The Impact Run countdown keeps Chase Velocity active");
                         Check(Object.FindObjectsByType<ImpactCourseTarget>(FindObjectsSortMode.None).Length == _session.SelectedCourse.Targets.Length,
                             "All marked props spawn for the selected course");
                         CaptureFrame("freight-yard-start");
@@ -1023,6 +1038,10 @@ namespace CarCrashEditor
             if (oldDemoSeen >= 0) PlayerPrefs.SetInt(CarCrashHudInput.DrivingDemoSeenKey, oldDemoSeen);
             else PlayerPrefs.DeleteKey(CarCrashHudInput.DrivingDemoSeenKey);
             SessionState.EraseInt(SavedDemoSeenKey);
+            var oldMix = SessionState.GetInt(SavedMixKey, -1);
+            if (oldMix >= 0) PlayerPrefs.SetInt(ElysianSoundtrack.AdaptivePreferenceKey, oldMix);
+            else PlayerPrefs.DeleteKey(ElysianSoundtrack.AdaptivePreferenceKey);
+            SessionState.EraseInt(SavedMixKey);
             foreach (var (key, value) in CareerPrefs)
             {
                 if (value.HasValue) PlayerPrefs.SetInt(key, value.Value);

@@ -812,7 +812,7 @@ namespace CarCrash
             if (_results.activeSelf)
             {
                 ResultText("Result status", (_session.NewBest ? "New best" : "Complete")+"   /   "+_session.Earnings);
-                ResultText("Run highlights",$"Tricks  {_session.Coast.Tricks}    /    Escapes  {_session.Competition.Escapes} (+{_session.Competition.EscapeCredits} CR)    /    Busts  {_session.Competition.Busts}");
+                ResultText("Run highlights",$"Tricks {_session.Coast.Tricks}   /   Escapes {_session.Competition.Escapes} (+{_session.Competition.EscapeCredits:N0} credits)   /   Busts {_session.Competition.Busts}");
                 ResultText("Final score", _session.scoring.Score.ToString("N0"));
                 ResultText("Final hits", _session.scoring.Hits.ToString("00"));
                 ResultText("Final chain", _session.scoring.Streak.Longest.ToString());

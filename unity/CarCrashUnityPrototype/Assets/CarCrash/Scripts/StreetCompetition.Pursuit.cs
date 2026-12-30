@@ -461,11 +461,11 @@ namespace CarCrash
             {
                 Escapes++;
                 EscapeCredits += reward;
-                Status = $"Escaped   •   +{reward} CR";
+                Status = $"Escaped   •   +{reward} credits";
                 return;
             }
             Busts++;
-            Status = "Busted   •   25 CR fine on this drive";
+            Status = "Busted   •   25 credits off this drive";
         }
 
         // While crossing an intersection, stay on the current street until the

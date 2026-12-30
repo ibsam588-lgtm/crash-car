@@ -12,6 +12,7 @@ namespace CarCrash
         private RacingHudGraphic _steeringDot, _settingsTiltDot;
         private readonly (Graphic tile, Text label, Graphic icon)[] _lightingOptions = new (Graphic, Text, Graphic)[3];
         private Text _musicState;
+        private Button _velocitySetting, _adaptiveSetting;
 
         public bool SettingsVisible => _settings != null && _settings.activeSelf;
 
@@ -32,7 +33,7 @@ namespace CarCrash
         private void BuildSettings(Transform root)
         {
             Dim(root);
-            var width = Mathf.Min(_width - 30f, _portrait ? 450f : 690f);
+            var width = Mathf.Min(_width - 30f, _portrait ? Mathf.Max(450f, Units(280f)) : 690f);
             var columns = !_portrait && width > 555f ? 2 : 1;
             const float pad = 20f, gap = 9f;
             var optionCount = 8;
@@ -41,10 +42,11 @@ namespace CarCrash
             var adControlsAvailable = iOSAppServices.AdControlsAvailable;
             if (adControlsAvailable) optionCount += 2;
 #endif
-            var rows = Mathf.CeilToInt((float)optionCount / columns);
+            // The soundtrack selector occupies one full row below Music and Sound effects.
+            var rows = Mathf.CeilToInt((float)optionCount / columns) + 1;
             var header = Mathf.Max(62f, Units(52f));
             var footer = Mathf.Max(110f, Units(90f));
-            var rowHeight = Mathf.Max(58f, Units(44f));
+            var rowHeight = Mathf.Max(_compactWide ? 47f : 58f, Units(44f));
             var optionsHeight = rows * rowHeight + (rows - 1) * gap;
             var height = Mathf.Min(_height - 26f, header + optionsHeight + footer);
             var columnWidth = (width - 2f * pad - (columns - 1) * gap) / columns;
@@ -75,11 +77,11 @@ namespace CarCrash
                 optionsY = 0f;
             }
 
+            float RowY(int index) => optionsY + (index / columns + (index >= 4 ? 1 : 0)) * (rowHeight + gap);
             Button Option(int index, string name, string title, UnityAction action, out Text state)
             {
                 var x = pad + index % columns * (columnWidth + gap);
-                var y = optionsY + index / columns * (rowHeight + gap);
-                return SettingsOption(optionsRoot, name, title, x, y, columnWidth, rowHeight, action, out state);
+                return SettingsOption(optionsRoot, name, title, x, RowY(index), columnWidth, rowHeight, action, out state);
             }
 
             _motionSetting = Option(0,"Motion steering setting","Motion steering",() =>
@@ -102,7 +104,8 @@ namespace CarCrash
                 _session.Soundtrack.SetEffectsEnabled(!_session.Soundtrack.EffectsEnabled);
                 RefreshSettings();
             },out _effectsState);
-            BuildLightingOptions(optionsRoot, pad, optionsY + 4 / columns * (rowHeight + gap), columnWidth, rowHeight);
+            BuildSoundtrackOptions(optionsRoot, pad, RowY(3) + rowHeight + gap, width - pad * 2f, rowHeight);
+            BuildLightingOptions(optionsRoot, pad, RowY(4), columnWidth, rowHeight);
             _demoSetting = Option(5,"Replay driving demo","Driving demo",() =>
             {
                 ShowSettings(false);
@@ -168,6 +171,34 @@ namespace CarCrash
             dot.rectTransform.anchoredPosition = new Vector2((1f + steer) * travel * .5f, 4f);
             dot.color = _session.MotionSteeringCalibrating || _session.MotionSignalLost ? CoastalHudTheme.Amber :
                 Mathf.Abs(steer) < .001f ? Accent : White;
+        }
+
+        private void BuildSoundtrackOptions(Transform parent, float x, float y, float width, float height)
+        {
+            const float gap = 7f;
+            var captionWidth = width >= Mathf.Max(410f, Units(410f)) ? Mathf.Min(width * .3f, 165f) : 0f;
+            if (captionWidth > 0f)
+                FitLine(Label(parent, "Soundtrack", x + 13f, y, captionWidth - 18f, height, 16, White), 12).font = _mediumFont;
+            var cell = (width - captionWidth - gap) * .5f;
+            Button Choice(string name, string title, float start, bool adaptive)
+            {
+                var choice = ActionButton(parent, name, title, start, y, cell, height, () =>
+                {
+                    _session.Soundtrack.SetAdaptiveMusic(adaptive);
+                    RefreshSettings();
+                }, TileColor, White);
+                FitLine(choice.GetComponentInChildren<Text>(true), 12).font = _mediumFont;
+                return choice;
+            }
+
+            _velocitySetting = Choice("Chase Velocity setting", "Chase Velocity", x + captionWidth, false);
+            _adaptiveSetting = Choice("Adaptive music setting", "Adaptive mix", x + captionWidth + cell + gap, true);
+        }
+
+        private static void TintSoundtrackOption(Button option, bool selected)
+        {
+            option.targetGraphic.color = selected ? Accent : TileColor;
+            option.GetComponentInChildren<Text>(true).color = selected ? Ink : White;
         }
 
         private void BuildLightingOptions(Transform parent, float x, float y, float width, float height)
@@ -245,6 +276,8 @@ namespace CarCrash
                 _ => "Normal"
             });
             SetText(_musicState, _session.Soundtrack.MusicEnabled ? "On" : "Off");
+            TintSoundtrackOption(_velocitySetting, !_session.Soundtrack.AdaptiveMusic);
+            TintSoundtrackOption(_adaptiveSetting, _session.Soundtrack.AdaptiveMusic);
             SetText(_effectsState, _session.Soundtrack.EffectsEnabled ? "On" : "Off");
             RefreshLightingOptions();
             SetText(_weatherState, CoastalDrive.RainEnabled ? "On" : "Off");

@@ -264,13 +264,23 @@ namespace CarCrash
             return Quaternion.Inverse(collider.transform.rotation) * visual.rotation;
         }
 
-        private static void SyncWheel(WheelCollider collider, Transform visual, Quaternion rotationOffset)
+        internal bool OnGarageStand { get; set; }
+
+        private void SyncWheel(WheelCollider collider, Transform visual, Quaternion rotationOffset)
         {
             if (collider == null || visual == null)
             {
                 return;
             }
 
+            // The showroom has no physical floor. Use the model hub positions
+            // there so the suspension doesn't hang down at full extension.
+            if (OnGarageStand)
+            {
+                var hub = collider.transform;
+                visual.SetPositionAndRotation(hub.position, hub.rotation * rotationOffset);
+                return;
+            }
             collider.GetWorldPose(out var position, out var rotation);
             visual.SetPositionAndRotation(position, rotation * rotationOffset);
         }
