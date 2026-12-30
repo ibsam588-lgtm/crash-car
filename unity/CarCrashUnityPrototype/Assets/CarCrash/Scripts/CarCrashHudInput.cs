@@ -114,6 +114,7 @@ namespace CarCrash
         private void Update()
         {
             if (Hud == null) return;
+            Soundtrack.UpdateMix(this);
             if (Duel != null) StepDuel();
             if (Hud.HubVisible)
             {

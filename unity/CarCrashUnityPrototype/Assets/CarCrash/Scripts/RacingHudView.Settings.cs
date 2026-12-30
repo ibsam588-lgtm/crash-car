@@ -11,9 +11,7 @@ namespace CarCrash
         private Text _weatherState, _motionState, _steeringState, _effectsState, _demoState, _settingsHint;
         private RacingHudGraphic _steeringDot, _settingsTiltDot;
         private readonly (Graphic tile, Text label, Graphic icon)[] _lightingOptions = new (Graphic, Text, Graphic)[3];
-#if !UNITY_IOS || UNITY_EDITOR
         private Text _musicState;
-#endif
 
         public bool SettingsVisible => _settings != null && _settings.activeSelf;
 
@@ -39,6 +37,7 @@ namespace CarCrash
             const float pad = 20f, gap = 9f;
             var optionCount = 8;
 #if UNITY_IOS && !UNITY_EDITOR
+            optionCount++; // Asset credits
             var adControlsAvailable = iOSAppServices.AdControlsAvailable;
             if (adControlsAvailable) optionCount += 2;
 #endif
@@ -93,16 +92,11 @@ namespace CarCrash
                 _session.CenterMotionSteering();
                 RefreshSettings();
             },out _);
-#if UNITY_IOS && !UNITY_EDITOR
-            Option(2, "Asset credits", "Asset credits", iOSAppServices.OpenAssetCredits, out var creditsState);
-            SetText(creditsState, "View");
-#else
             Option(2,"Music setting","Music",() =>
             {
                 _session.Soundtrack.SetMusicEnabled(!_session.Soundtrack.MusicEnabled);
                 RefreshSettings();
             },out _musicState);
-#endif
             Option(3,"Sound effects setting","Sound effects",() =>
             {
                 _session.Soundtrack.SetEffectsEnabled(!_session.Soundtrack.EffectsEnabled);
@@ -127,11 +121,13 @@ namespace CarCrash
             }, out _steeringState);
 
 #if UNITY_IOS && !UNITY_EDITOR
+            Option(8, "Asset credits", "Asset credits", iOSAppServices.OpenAssetCredits, out var creditsState);
+            SetText(creditsState, "View");
             if (adControlsAvailable)
             {
-                Option(8, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
+                Option(9, "Ad privacy choices", "Ad privacy", iOSAppServices.OpenAdPrivacy, out var adPrivacyState);
                 SetText(adPrivacyState, "Options");
-                Option(9, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
+                Option(10, "Report an inappropriate ad", "Report an ad", iOSAppServices.ReportAd, out var reportState);
                 SetText(reportState, "Report");
             }
 #endif
@@ -248,9 +244,7 @@ namespace CarCrash
                 SteeringFeel.Sport => "Sport",
                 _ => "Normal"
             });
-#if !UNITY_IOS || UNITY_EDITOR
             SetText(_musicState, _session.Soundtrack.MusicEnabled ? "On" : "Off");
-#endif
             SetText(_effectsState, _session.Soundtrack.EffectsEnabled ? "On" : "Off");
             RefreshLightingOptions();
             SetText(_weatherState, CoastalDrive.RainEnabled ? "On" : "Off");
