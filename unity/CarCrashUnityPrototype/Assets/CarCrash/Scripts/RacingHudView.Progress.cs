@@ -116,7 +116,13 @@ namespace CarCrash
 
             if (trial) caption = "Gates";
             Color color = combo ? CoastalHudTheme.Amber : Muted;
-            if ((_session.InCareer && course != null) || _session.TrackingDaily)
+            if (_session.InCareer && _session.Goal.DriveTarget > 0)
+            {
+                bool covered = _session.DriveMeters >= _session.Goal.DriveTarget;
+                caption = covered ? "Drive done" : "Distance";
+                color = covered ? Accent : CoastalHudTheme.Amber;
+            }
+            else if ((_session.InCareer && course != null) || _session.TrackingDaily)
             {
                 var goal = _session.TrackingDaily ? _session.TrackedGoal : _session.Goal;
                 var value = goal.Progress(_session);
@@ -157,6 +163,12 @@ namespace CarCrash
         private float _repairHintUntil;
         private bool _wasPowerLimited;
 
+        private string CareerDistance(CoastEvent entry) =>
+            $"{Mathf.Min((int)_session.DriveMeters, entry.DriveTarget)}/{entry.DriveTarget} m";
+
+        private string PaceProgress(CoastEvent entry) =>
+            $"{Mathf.Min(entry.Progress(_session), entry.Target)} / {entry.Target} m at {entry.PaceKmh}+ km/h";
+
         private string DrivingInstruction(ImpactMission course, int hits, bool ranked)
         {
             if (_session.scoring.PowerLimited && !_wasPowerLimited) _repairHintUntil = _session.ElapsedSeconds + 3f;
@@ -190,15 +202,31 @@ namespace CarCrash
             {
                 var entry = _session.Goal;
                 var value = entry.Progress(_session);
+                if (entry.DriveTarget > 0 && value >= entry.Target && _session.DriveMeters < entry.DriveTarget)
+                {
+                    var done = entry.Goal switch
+                    {
+                        CoastGoal.Launch => "Jump landed",
+                        CoastGoal.Trick => "Trick landed",
+                        CoastGoal.Heat => "Star earned",
+                        CoastGoal.Combo => "Chain complete",
+                        CoastGoal.Points => "Score reached",
+                        _ => "Hits complete"
+                    };
+                    return $"{done}   •   Drive {entry.DriveTarget - (int)_session.DriveMeters} m more";
+                }
                 // Keep the goal and its progress in a single sentence. Contextual
                 // instructions replace it only while the player needs to act.
                 return entry.Goal switch
                 {
+                    CoastGoal.Speed => (_session.AtPace ? "On pace" : value > 0 ? "Speed up" : "Drive") +
+                        "   •   " + PaceProgress(entry),
+                    CoastGoal.Points => $"Score   {value:N0} / {entry.Target:N0} points",
                     CoastGoal.Launch => $"Jump {entry.Target} m   •   Hit the ramp at {entry.JumpSpeed}+ km/h",
                     CoastGoal.Trick => $"Land tricks   {value}/{entry.Target}   •   Tap Trick in the air",
                     CoastGoal.Distance => $"Drive   {value:N0} / {entry.Target:N0} m",
                     CoastGoal.Hits => $"Smash cars or props   {value} / {entry.Target}",
-                    CoastGoal.Combo => $"Chain {entry.Target} hits   •   Best {value}",
+                    CoastGoal.Combo => $"Chain {entry.Target} hits   •   5s between hits   •   Best {value}",
                     CoastGoal.Heat when !ranked => "Smash a car or prop to alert police",
                     CoastGoal.Heat => $"Stay in sight   •   Wanted {value} / {entry.Target}",
                     CoastGoal.Escape when !ranked => "Smash a car or prop to alert police",
@@ -248,7 +276,7 @@ namespace CarCrash
             {
                 CoastGoal.Visit => (_session.GoalAchieved ? "Reached " : "Destination   ") +
                     TitleCase(CityRoadNetwork.Places[e.Route].name),
-                CoastGoal.Speed => $"Top speed   {progress} km/h",
+                CoastGoal.Speed => PaceProgress(e),
                 CoastGoal.Distance => $"Distance   {progress} m",
                 CoastGoal.Launch => $"Longest jump   {progress} m",
                 CoastGoal.Trick => $"Tricks landed   {progress}",
@@ -260,6 +288,7 @@ namespace CarCrash
                 CoastGoal.Podium => $"Position   P{value}   /   Top {e.Target}",
                 _ => $"Points   {progress}"
             };
+            if (e.DriveTarget > 0) stats += "   •   Drive " + CareerDistance(e);
             var detail = _session.GoalAchieved ? $"Balance   /   {CarCrashHudInput.Credits(CoastWallet.Balance)}" :
                 _session.CareerSprint && _session.Mission.TimedOut ? "Deadline missed   •   Retry to beat the clock" : e.Objective;
             SetText(_careerAdvice, stats + "\n" + detail);

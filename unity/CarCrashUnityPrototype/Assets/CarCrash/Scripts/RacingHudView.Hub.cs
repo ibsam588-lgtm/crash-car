@@ -166,8 +166,10 @@ namespace CarCrash
             }
             var tip=e.Goal switch
             {
+                CoastGoal.Speed => "Slow down for turns. Speed up again to keep counting.",
+                CoastGoal.Combo => "Keep each hit within 5 seconds of the last.",
                 CoastGoal.Launch => $"Ramp ahead  /  Aim for {e.JumpSpeed} km/h or more",
-                CoastGoal.Trick => "Ramp ahead  /  Hit it at 35 km/h or more",
+                CoastGoal.Trick => "Hit a ramp at 35+ km/h and tap Trick in the air.",
                 CoastGoal.Heat => "Smash a prop. First star in 5s, then every 12s in sight.",
                 CoastGoal.Escape => "Smash a prop. Collect teal stars or hide for 5s to escape.",
                 _ => chapter<5 && count<6 ? $"Clear {6-count} more to open chapter {chapter+2}" : "Credits buy cars and upgrades in Garage"

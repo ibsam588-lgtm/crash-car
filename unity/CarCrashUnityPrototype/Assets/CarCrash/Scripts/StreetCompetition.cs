@@ -6,11 +6,6 @@ namespace CarCrash
     public sealed partial class CarCrashHudInput
     {
         public StreetCompetition Competition { get; } = new();
-
-        private void FixedUpdate()
-        {
-            if (Phase == RunPhase.Driving) Competition.StepPatrolPhysics();
-        }
     }
 
     public sealed partial class StreetCompetition
