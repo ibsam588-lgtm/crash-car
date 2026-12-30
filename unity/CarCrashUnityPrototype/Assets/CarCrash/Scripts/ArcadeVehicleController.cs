@@ -40,6 +40,8 @@ namespace CarCrash
         public float CurrentSteer { get; private set; }
         public float CurrentThrottle { get; private set; }
         internal float RequestedThrottle => _useMobileInput ? _mobileThrottle : CurrentThrottle;
+        internal bool OnRoad => !StuntFlight && (frontLeftCollider.isGrounded || frontRightCollider.isGrounded ||
+            rearLeftCollider.isGrounded || rearRightCollider.isGrounded);
         public float CurrentBrake { get; private set; }
         public bool BoostActive => _boostTimer > 0f;
         public float BoostCharge { get; private set; } = 1f;

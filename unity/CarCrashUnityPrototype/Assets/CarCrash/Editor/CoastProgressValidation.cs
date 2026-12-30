@@ -14,6 +14,7 @@ namespace CarCrashEditor
         {
             Require(Application.isBatchMode && !Application.isPlaying, "Use a batch editor outside Play mode");
             ValidateCareer();
+            ValidateRoadProgress();
             ValidateDaily();
             ValidateWallet();
             Require(CarCrashHudInput.FreeDriveReward(0, 100000, 0, 0, 0, 200) == 1200,
@@ -102,7 +103,14 @@ namespace CarCrashEditor
             }
             // Free Drive has no time limit. Repeatable jumps, escapes and smashes
             // can accumulate. Check the bounded objectives against their limits.
-            if (entry.Goal == CoastGoal.Speed) Require(target <= new GarageVehicle().topSpeed, "Speed exceeds stock car");
+            if (entry.Goal == CoastGoal.Speed)
+                Require(entry.PaceKmh > 0 && entry.PaceKmh <= 118 && target >= 500,
+                    "Speed mission needs sustained distance within the stock Atlas speed limit");
+            else Require(entry.PaceKmh == 0, "Only speed missions should measure pace");
+            if (entry.Goal is CoastGoal.Hits or CoastGoal.Points or CoastGoal.Combo or CoastGoal.Launch)
+                Require(entry.DriveTarget >= 400, "One crash or ramp could clear " + entry.Title);
+            if (entry.Course || entry.Goal == CoastGoal.Visit)
+                Require(entry.DriveTarget == 0, "Route finish must not depend on additional travel");
             if (entry.Goal == CoastGoal.Heat) Require(target <= 5, "Too many wanted levels");
             if (entry.Goal == CoastGoal.Launch)
             {
@@ -113,6 +121,47 @@ namespace CarCrashEditor
                 Require(target <= stockApproach * (2f * lift / 9.81f), "Jump exceeds stock approach range");
             }
             Require(!string.IsNullOrWhiteSpace(entry.Objective), "Missing instructions for " + entry.Title);
+        }
+
+        private static void ValidateRoadProgress()
+        {
+            var progress = new RoadProgress();
+            var position = Vector3.zero;
+            void Move(Vector3 velocity, float gas = 1f, bool grounded = true, bool brake = false)
+            {
+                position += velocity * .02f;
+                progress.Sample(position, Vector3.forward, velocity, grounded, gas, brake, .02f, 65);
+            }
+            var fast = Vector3.forward * 25f;
+            for (int i = 0; i < 100; i++) Move(fast, 0);
+            Move(fast);
+            Move(Vector3.right * 30f);
+            Move(Vector3.up * 30f);
+            Move(-fast);
+            position += Vector3.forward * 125;
+            Move(fast);
+            Move(fast, grounded: false);
+            Move(fast, brake: true);
+            Require(progress.Meters == 0 && progress.PaceMeters == 0 && progress.PeakKmh == 0,
+                "Idle, slide, flight, reverse, recovery or braking counted as driving");
+            Move(fast);
+            for (int i = 0; i < 100; i++) Move(fast);
+            Require(progress.AtPace && Mathf.Abs(progress.PaceMeters - 50f) < .01f,
+                "A sustained 90 km/h should advance the pace counter by 50 m in two seconds");
+            Move(Vector3.forward * 10f);
+            Require(!progress.AtPace && Mathf.Abs(progress.PaceMeters - 50f) < .01f && progress.Meters > 50f,
+                "Driving below the target must preserve qualifying metres");
+            progress.Interrupt();
+            Move(fast);
+            Move(fast);
+            Require(Mathf.Abs(progress.PaceMeters - 50.5f) < .01f, "Pace did not resume after recovery");
+            for (int i = 0; i < 100; i++) Move(fast, 0);
+            var stopped = progress.Meters;
+            Move(fast, 0);
+            Require(!progress.AtPace && progress.Meters == stopped, "Passive movement continued after lifting");
+            var daily = CoastDaily.Task(2, 2);
+            Require(daily.Goal == CoastGoal.Speed && daily.PaceKmh == 0 && daily.Target == 90,
+                "Daily speed goal must still use a validated peak, not career metres");
         }
 
         private static void ValidateDaily()

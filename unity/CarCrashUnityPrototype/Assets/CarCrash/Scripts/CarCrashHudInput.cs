@@ -30,7 +30,6 @@ namespace CarCrash
         public bool CourseUnlocked => DrivingDemoActive || InCareer || IsDuel || (IsTrial ? DailyTrial || TimeTrialCareer.Unlocked(TrialIndex) : ImpactCareer.Unlocked(_selectedCourse));
         public bool NextCourseUnlocked => IsTrial ? !DailyTrial && TimeTrialCareer.Unlocked(TrialIndex + 1) : ImpactCareer.Unlocked(_selectedCourse + 1);
         public float ElapsedSeconds { get; private set; }
-        public float PeakSpeed { get; private set; }
         public float CountdownRemaining { get; private set; }
         public int BestScore => IsMission ? ImpactCareer.Best(SelectedCourse) : _freeDriveBest;
         public int PaintIndex { get; private set; }
@@ -178,7 +177,6 @@ namespace CarCrash
             else if (Phase == RunPhase.Driving)
             {
                 ElapsedSeconds = IsDuel ? -Duel.Remaining(Time.realtimeSinceStartup) + _penalty : ElapsedSeconds + Time.unscaledDeltaTime;
-                PeakSpeed = Mathf.Max(PeakSpeed, vehicle.SpeedKmh);
                 if (Input.GetKeyDown(KeyCode.C)) CycleCamera();
                 if (Input.GetKeyDown(KeyCode.B) || Input.GetKeyDown(KeyCode.LeftControl)) ActivateBoost();
                 if (Input.GetKeyDown(KeyCode.R)) RecoverVehicle();
@@ -352,6 +350,7 @@ namespace CarCrash
         {
             if (Phase != RunPhase.Driving && Phase != RunPhase.Paused) return;
             ReleaseInput();
+            _road.Interrupt();
             Coast.ResetJump();
             if (IsMission)
             {

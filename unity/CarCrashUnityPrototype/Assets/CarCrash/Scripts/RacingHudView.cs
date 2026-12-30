@@ -789,7 +789,8 @@ namespace CarCrash
                 SetText(_pauseHeadline, _session.IsDuel ? "Race in progress" : _session.TrackingDaily ? _session.TrackedGoal.Title : _session.InCareer ? _session.Goal.Title : "Take a moment.");
                 SetText(_pauseNote, _session.IsDuel ? "The Wi-Fi race clock keeps running." : _session.TrackingDaily
                     ? DailyInstruction() : _session.IsTrial ? "Recovery adds 4 seconds to your time." :
-                    _session.scoring.PowerLimited ? "Repair & reset restores engine power." : "Resume whenever you’re ready.");
+                    _session.scoring.PowerLimited ? "Repair & reset restores engine power." :
+                    _session.InCareer ? _session.Goal.Objective : "Resume whenever you’re ready.");
             }
             _map.SetActive(_session.MapVisible && !_session.IsMission);
             if (_map.activeSelf)
@@ -865,6 +866,7 @@ namespace CarCrash
             var dt = Time.unscaledDeltaTime;
             _displaySpeed = Mathf.Lerp(_displaySpeed, car.SpeedKmh, 1f - Mathf.Exp(-10f * dt));
             SetText(_score, _session.IsTrial ? $"{course.PassedCheckpoints}/{course.CheckpointCount}" :
+                _session.InCareer && _session.Goal.DriveTarget > 0 ? CareerDistance(_session.Goal) :
                 total.ToString("N0"));
             var streak = score.Streak;
             var active = course == null && streak.Count(Time.time) > 0;

@@ -40,6 +40,7 @@ namespace CarCrash
         public bool SlowMotionActive => _slowMotionRoutine != null;
         public bool SimulationPaused { get; private set; }
         public bool AwardCityPropPoints { get; set; } = true;
+        internal bool WaitingForDriver { get; set; }
         public SmashStreak Streak { get; } = new();
         public bool ImpactSlowMotionEnabled { get; set; } = true;
 
@@ -73,7 +74,7 @@ namespace CarCrash
             float impactKmh,
             int chainDepth)
         {
-            if (target == null || impactKmh < minimumImpactKmh)
+            if (WaitingForDriver || target == null || impactKmh < minimumImpactKmh)
             {
                 return;
             }
@@ -109,7 +110,7 @@ namespace CarCrash
 
         public void RegisterCityPropBreak(VehicleImpactSurface surface, float speedKmh)
         {
-            if (!AwardCityPropPoints || SimulationPaused) return;
+            if (WaitingForDriver || !AwardCityPropPoints || SimulationPaused) return;
             var (label, points) = surface switch
             {
                 VehicleImpactSurface.Glass => ("Storefront glass", 80),
@@ -127,7 +128,7 @@ namespace CarCrash
 
         public void RegisterStunt(int points, string label)
         {
-            if (!AwardCityPropPoints || SimulationPaused || points <= 0) return;
+            if (WaitingForDriver || !AwardCityPropPoints || SimulationPaused || points <= 0) return;
             LastImpactKmh = 0f;
             LastChainDepth = 0;
             LastMultiplier = 1f;

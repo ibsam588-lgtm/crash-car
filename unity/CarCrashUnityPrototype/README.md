@@ -29,7 +29,8 @@ This folder contains the Unity 6 production prototype for Car Crash.
 
 Home previews your active ride, top speed, drivetrain and credit balance. Drag the car to orbit. Choose Quick play for Free Drive, Impact Run, street races and the daily race. Open Settings to change the lighting and toggle passing rain showers. These preferences also apply on the road.
 
-- **Career** contains six chapters with ten missions each. Complete six distinct missions in one chapter to open the next. The first completion pays a bonus. Replays still earn driving credits. Free Drive goals end automatically when met. Track goals require the finish line. The separate course ladder and daily records are unchanged by a career run.
+- **Career** contains six chapters with ten missions each. Complete six distinct missions in one chapter to open the next. The first completion pays a bonus. Replays still earn driving credits. Track goals require the finish line.
+- **City missions** start counting when you drive forward. When the HUD shows a distance alongside a jump, smash, score or chase objective, both must be completed in the same run, in either order. Speed missions count only the ground you cover at or above the indicated speed. Slow down for a turn and pick up where you left off. Recovery preserves earned distance. Retry starts a fresh attempt.
 - **Race** puts you against three non-contact rivals on four checkpoint routes. Recovery adds four seconds. Daily race is a solo time trial.
 - **Free Drive** has no time limit. Smash objects to earn points and trigger pursuits. Wanted levels rise with additional hits, up to five. Get over 65 m ahead for five seconds to escape. A capture deducts up to 25 CR from this drive. Use the ramp ahead of spawn or either ramp at Apex Motor Park at 35 km/h or faster. Tap Trick in the air to spin, or hold a steering direction while tapping to roll.
 - **Garage** has seven free vehicles and six premium models. Premium models can be purchased permanently with earned credits or rented for 24 hours. Each owned vehicle has three levels of engine, handling and armor upgrades. Driver, helmet design and outfit selection apply across the fleet.
@@ -37,6 +38,8 @@ Home previews your active ride, top speed, drivetrain and credit balance. Drag t
 - **Multiplayer** pairs two installed games on a shared private IPv4 network. The host selects a course and shares the displayed address and four-digit race code. The other driver selects Join a friend and enters both. Allow local network access and use Wi-Fi that allows traffic between devices on UDP port 39642. The synchronized countdown starts on connection. Pause leaves the clock running. Cars exchange positions, checkpoint counts and finish times directly. Results are local and intended for friendly racing. The web build does not support these races.
 
 For batch validation, use `-batchmode -quit -executeMethod CarCrashEditor.CoastProgressValidation.Validate` for progression and `CarCrashEditor.CoastNetworkValidation.Validate` for the two UDP peers. Run `-batchmode -executeMethod CarCrashEditor.CoastDrivingValidation.Validate` without `-quit` for live rain, ramp, police, traffic clearance and rival tests. The validator exits when it finishes and writes `Builds/Validation/coast-driving-qa.json`.
+
+Run `-batchmode -executeMethod CarCrashEditor.CareerDriveValidation.Validate` without `-quit` to test mission 02 with the accelerator control, an idle impact, pause, early exit, retry and a full win. The report is saved to `Builds/Validation/career-drive-qa.json`.
 
 ### Impact Run courses
 

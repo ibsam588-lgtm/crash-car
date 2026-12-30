@@ -78,7 +78,7 @@ namespace CarCrash
 
         private void FixedUpdate()
         {
-            if (!FreeDrive || !Driving || !_car.LaunchReady) return;
+            if (!FreeDrive || !Driving || !_car.LaunchReady || _game.scoring.WaitingForDriver) return;
             if (Airborne)
             {
                 Fly();

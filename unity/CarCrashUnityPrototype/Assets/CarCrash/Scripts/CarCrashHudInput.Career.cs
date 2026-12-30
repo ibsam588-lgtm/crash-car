@@ -2,10 +2,69 @@ using UnityEngine;
 
 namespace CarCrash
 {
+    // Sample the physics body, not the interpolated camera or the magnitude on the speedometer.
+    // A downhill drop, spin, recovery teleport or shove at the start is not a driven distance.
+    public sealed class RoadProgress
+    {
+        public float Meters { get; private set; }
+        public float PaceMeters { get; private set; }
+        public float PeakKmh { get; private set; }
+        public bool AtPace { get; private set; }
+        private Vector3 _lastPosition;
+        private bool _tracking;
+        private float _coast;
+
+        public void Interrupt()
+        {
+            _tracking = AtPace = false;
+            _coast = 0f;
+        }
+
+        public void Sample(Vector3 position, Vector3 forward, Vector3 velocity, bool grounded, float throttle,
+            bool braking, float seconds, int paceKmh)
+        {
+            // Let the driver briefly lift for a corner. A parked car cannot earn progress from traffic.
+            _coast = throttle > .1f ? .75f : _coast - seconds;
+            if (!grounded || braking || throttle < 0f || _coast <= 0f || seconds <= 0f)
+            {
+                Interrupt();
+                return;
+            }
+
+            forward.y = 0f;
+            forward.Normalize();
+            float travel = Vector3.Dot(position - _lastPosition, forward);
+            _lastPosition = position;
+            AtPace = false;
+            if (!_tracking)
+            {
+                _tracking = true;
+                return;
+            }
+            // Require both actual displacement and matching forward velocity. Reject discontinuities
+            // including the first step after an automatic reset or a change of spawn.
+            if (travel <= 0f || travel > 110f * seconds) return;
+            float speed = Mathf.Min(travel / seconds, Vector3.Dot(velocity, forward));
+            if (speed < 1f) return;
+            float meters = speed * seconds;
+            Meters += meters;
+            float kmh = speed * 3.6f;
+            if (Meters >= 1f) PeakKmh = Mathf.Max(PeakKmh, kmh);
+            AtPace = paceKmh > 0 && kmh >= paceKmh;
+            if (AtPace) PaceMeters += meters;
+        }
+    }
+
     public sealed partial class CarCrashHudInput
     {
         public CoastalDrive Coast { get; private set; }
-        public float DriveMeters { get; private set; }
+        private RoadProgress _road = new();
+        private Rigidbody _driveBody;
+        public float DriveMeters => _road.Meters;
+        public bool HasDriven => DriveMeters >= 1f;
+        public float PaceMeters => _road.PaceMeters;
+        public bool AtPace => _road.AtPace;
+        public float PeakSpeed => _road.PeakKmh;
         public int CareerIndex { get; private set; } = -1;
         public bool InCareer => CareerIndex >= 0;
         public bool VisitMission => InCareer && Goal.Goal == CoastGoal.Visit;
@@ -52,15 +111,27 @@ namespace CarCrash
         private void BeginProgress()
         {
             _runDay = CoastDaily.Today;
+            _road = new RoadProgress();
+            _driveBody = vehicle.GetComponent<Rigidbody>();
+            scoring.WaitingForDriver = !IsMission && (InCareer || TrackingDaily);
             if (VisitMission && Goal.Index == 4) Navigation.PositionForMarketMorning(vehicle);
             Competition.Begin(this);
             if (VisitMission) Navigation.NavigateTo(Goal.Route);
             if (TrackingDaily) DailyPaid = CoastDaily.Progress(_runDay, _dailySlot) >= TrackedGoal.Target;
         }
 
+        private void FixedUpdate()
+        {
+            if (Phase != RunPhase.Driving) return;
+            _road.Sample(_driveBody.position, _driveBody.rotation * Vector3.forward, _driveBody.linearVelocity,
+                vehicle.OnRoad, vehicle.RequestedThrottle, vehicle.CurrentBrake > .1f, Time.fixedDeltaTime,
+                InCareer ? Goal.PaceKmh : 0);
+            if (HasDriven) scoring.WaitingForDriver = false;
+            Competition.StepPatrolPhysics();
+        }
+
         private void StepProgress()
         {
-            DriveMeters += Mathf.Min(vehicle.SpeedKmh, 400f) * Time.deltaTime / 3.6f;
             Competition.Step();
             if (InCareer && !IsMission && Goal.Passed(this)) FinishRun();
         }
@@ -81,7 +152,7 @@ namespace CarCrash
             {
                 if (DailyTrial && completed && _dailyTrialDay == TimeTrialCareer.DayKey(System.DateTime.UtcNow))
                     DailyCoins = CoastDaily.Record(day, 0, 1);
-                if (!IsMission)
+                if (!IsMission && HasDriven)
                     for (int i = 1; i < 3; i++)
                         DailyCoins += CoastDaily.Record(day, i, CoastDaily.Task(day, i).Progress(this));
             }
